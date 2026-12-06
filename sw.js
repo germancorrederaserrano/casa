@@ -1,8 +1,8 @@
 /* Service worker: permite instalar la app y abrirla sin conexión.
    Si cambias algún archivo y no ves el cambio en el móvil, sube el número de CACHE. */
-const CACHE = 'casa-v1';
+const CACHE = 'casa-v2';
 const ARCHIVOS = [
-  './', './index.html', './styles.css', './app.js', './config.js', './datos-iniciales.js',
+  './', './index.html', './styles.css', './app.js', './config.js', './zonas.js', './datos-iniciales.js',
   './manifest.json', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'
 ];
 

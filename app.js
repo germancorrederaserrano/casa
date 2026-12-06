@@ -1,19 +1,25 @@
 'use strict';
 /* =============================================================
-   CASA · Tareas compartidas en tiempo real
+   CASA v2 · Tareas por días, en tiempo real
    -------------------------------------------------------------
    1. Utilidades
    2. Almacenamiento: Firebase (real) o modo demo (este navegador)
    3. Estado y arranque
    4. Pantalla del código (PIN)
-   5. Vistas: Tareas · Compra · Planning · Ajustes
-   6. Diálogos: tarea, persona, reiniciar, historial
-   Para añadir una sección nueva (Fase 2): crea su <section
-   data-vista="..."> en index.html, un botón en la <nav> y una
-   entrada en VISTAS (más abajo). Sus datos irán en casas/<casa>/<seccion>.
+   5. Vistas: Tareas (días) · Compra · Ajustes
+   6. Diálogos: tarea, duplicar, eliminar, persona, historial
+
+   Datos en Firebase (todo cuelga de casas/<clave>/):
+     meta            nombre de la casa
+     miembros/<id>   personas
+     plan/<id>       tarea: titulo, zona, resp ('*' = ambos o nombre), min, nota,
+                     tipo ('rec'|'pun'), dias{d0..d6}, hechos{dN:{por,en}}, mov{dN:dia}
+     catalogo/<id>   tareas habituales (titulo, zona, min, nota)
+     historial/<id>  quién hizo qué y cuándo
+   (La v1 guardaba en tareas/: esos datos no se tocan.)
    ============================================================= */
 
-const VERSION = '1.0.0';
+const VERSION = '2.0.0';
 const SDK_FIREBASE = 'https://www.gstatic.com/firebasejs/10.12.2/';
 
 /* ---------- 1. Utilidades ---------- */
@@ -27,15 +33,6 @@ const LS = {
   del: k => { try { localStorage.removeItem(k); } catch {} },
 };
 
-const FRECUENCIAS = {
-  diaria:    { nombre: 'Diaria',      plural: 'Diarias',      dias: 1 },
-  cada2:     { nombre: 'Cada 2 días', plural: 'Cada 2 días',  dias: 2 },
-  semanal:   { nombre: 'Semanal',     plural: 'Semanales',    dias: 7 },
-  quincenal: { nombre: 'Quincenal',   plural: 'Quincenales',  dias: 14 },
-  mensual:   { nombre: 'Mensual',     plural: 'Mensuales',    dias: 30 },
-  puntual:   { nombre: 'Puntual',     plural: 'Puntuales',    dias: null },
-};
-const ORDEN_FREQ = Object.keys(FRECUENCIAS);
 const ZONAS = (window.ZONAS || []).filter(z => z && z.nombre);
 const colorZona = n => (ZONAS.find(z => z.nombre === n) || {}).color || '#888';
 
@@ -98,13 +95,6 @@ function tituloDia(ts) {
   if (d === 1) return 'Ayer';
   const s = fmtDia.format(ts);
   return s.charAt(0).toUpperCase() + s.slice(1);
-}
-
-// ¿Una tarea hecha vuelve a tocar según su frecuencia?
-function toca(t) {
-  if (!t.hecha || !t.ultimaEn) return false;
-  const f = FRECUENCIAS[t.frecuencia];
-  return !!(f && f.dias) && diasDesde(t.ultimaEn) >= f.dias;
 }
 
 let temporizadorToast;
@@ -213,14 +203,21 @@ function storeLocal(clave) {
 }
 
 /* ---------- 3. Estado y arranque ---------- */
+const DIAS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+const LETRAS = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
+const hoyIdx = () => (new Date().getDay() + 6) % 7;     // 0 = Lunes … 6 = Domingo
+const fm = n => String(Math.round((n || 0) * 10) / 10).replace('.', ',');
+const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+
 const S = {
-  db: null,            // conexión Firebase (null = modo demo)
-  store: null,
-  meta: {}, miembros: {}, tareas: {},
-  miembrosCargados: false,
-  tareasCargadas: false,
+  db: null, store: null,
+  meta: {}, miembros: {}, plan: {}, catalogo: {},
+  metaCargada: false, miembrosCargados: false, planCargado: false, catalogoCargado: false, sembrado: false,
   persona: LS.get('casa.persona') || '',
-  filtro: 'Todas',
+  quien: '',                 // filtro: '' = todas, o nombre de una persona
+  hoy: hoyIdx(),
+  dia: hoyIdx(),             // día que se está viendo
+  abierta: null,             // tarjeta desplegada ("id|dia")
   vista: 'tareas',
   conectado: null,
   subs: [],
@@ -255,13 +252,21 @@ function entrar(clave) {
   $('#pantalla-pin').hidden = true;
   $('#pantalla-app').hidden = false;
 
-  S.subs.push(S.store.escuchar('meta', v => { S.meta = v || {}; pintarCabecera(); pintarAjustes(); }));
+  S.subs.push(S.store.escuchar('meta', v => {
+    S.meta = v || {}; S.metaCargada = true;
+    pintarCabecera(); pintarAjustes(); semillaCatalogo();
+  }));
   S.subs.push(S.store.escuchar('miembros', v => {
     S.miembros = v || {}; S.miembrosCargados = true;
-    pintarCabecera(); pintarAjustes(); pintarPersonas();
+    pintarCabecera(); pintarAjustes(); pintarPersonas(); pintarTareas();
     comprobarPersona();
   }));
-  S.subs.push(S.store.escuchar('tareas', v => { S.tareas = v || {}; S.tareasCargadas = true; pintarTareas(); pintarAjustes(); }));
+  S.subs.push(S.store.escuchar('plan', v => { S.plan = v || {}; S.planCargado = true; pintarTareas(); }));
+  S.subs.push(S.store.escuchar('catalogo', v => {
+    S.catalogo = v || {}; S.catalogoCargado = true;
+    pintarAjustes(); semillaCatalogo();
+    if ($('#dlg-tarea').open) pintarCatalogoForm();
+  }));
   S.store.conexion(c => { S.conectado = c; pintarCabecera(); });
 
   irA(location.hash.slice(1));
@@ -275,8 +280,10 @@ function salir() {
   location.reload();
 }
 
-const nombresMiembros = () => Object.values(S.miembros).map(m => m.nombre).filter(Boolean)
-  .sort((a, b) => a.localeCompare(b, 'es'));
+// Personas en el orden en que se añadieron (así "Ella" sale antes que "Él" si se creó primero)
+const nombresMiembros = () => Object.values(S.miembros).filter(m => m && m.nombre)
+  .sort((a, b) => (a.creado || 0) - (b.creado || 0) || a.nombre.localeCompare(b.nombre, 'es'))
+  .map(m => m.nombre);
 
 function comprobarPersona() {
   if (!S.miembrosCargados) return;
@@ -293,6 +300,21 @@ function pintarCabecera() {
   if (!S.db) { s.className = 'sync'; s.textContent = 'modo demo'; }
   else if (S.conectado) { s.className = 'sync on'; s.textContent = 'en línea'; }
   else { s.className = 'sync off'; s.textContent = 'sin conexión'; }
+}
+
+// El catálogo se carga solo una vez (casas ya existentes de la v1, o vacías)
+function catalogoInicial(store) {
+  const c = {};
+  (window.CATALOGO_INICIAL || []).forEach(t => {
+    c['catalogo/' + store.clave()] = { titulo: t.titulo, zona: t.zona || '', min: t.min || 15, nota: t.nota || '' };
+  });
+  return c;
+}
+function semillaCatalogo() {
+  if (!S.metaCargada || !S.catalogoCargado || S.sembrado) return;
+  S.sembrado = true;
+  if (S.meta.catalogoInicial || Object.keys(S.catalogo).length) return;
+  S.store.actualizar({ ...catalogoInicial(S.store), 'meta/catalogoInicial': true });
 }
 
 /* ---------- 4. Pantalla del código ---------- */
@@ -324,7 +346,7 @@ async function enviarPin(e) {
   } catch (ex) {
     console.error(ex);
     err.textContent = /permission/i.test(ex.message)
-      ? 'Firebase ha denegado el acceso. Revisa que hayas pegado las reglas (paso 4 de la guía).'
+      ? 'Firebase ha denegado el acceso. Revisa que hayas pegado las reglas (paso 3 de la guía).'
       : 'No se pudo comprobar el código. ¿Tienes conexión a internet?';
   } finally {
     boton.disabled = false; boton.textContent = 'Entrar';
@@ -335,30 +357,17 @@ async function crearCasa(e) {
   e.preventDefault();
   const f = e.target;
   const store = abrirStore(claveNueva);
-  const t0 = ahora();
-  const cambios = { meta: { nombre: f.nombre.value.trim() || 'Nuestra casa', creada: t0 } };
-  if (f.semilla.checked) Object.assign(cambios, cambiosTareasIniciales(store));
+  const cambios = { meta: { nombre: f.nombre.value.trim() || 'Nuestra casa', creada: ahora(), catalogoInicial: true } };
+  if (f.semilla.checked) Object.assign(cambios, catalogoInicial(store));
   await store.actualizar(cambios);
   entrar(claveNueva);
 }
 
-function cambiosTareasIniciales(store) {
-  const c = {};
-  (window.TAREAS_INICIALES || []).forEach((t, i) => {
-    c['tareas/' + store.clave()] = {
-      titulo: t.titulo, zona: t.zona || 'General', frecuencia: FRECUENCIAS[t.frecuencia] ? t.frecuencia : 'semanal',
-      nota: t.nota || '', hecha: false, creada: ahora() + i,
-    };
-  });
-  return c;
-}
-
 /* ---------- 5. Vistas ---------- */
 const VISTAS = {
-  tareas:   { titulo: 'Tareas',   pintar: () => pintarTareas() },
-  compra:   { titulo: 'Compra' },     // Fase 2
-  planning: { titulo: 'Planning' },   // Fase 2
-  ajustes:  { titulo: 'Ajustes',  pintar: () => pintarAjustes() },
+  tareas:  { titulo: 'Tareas',  pintar: () => pintarTareas() },
+  compra:  { titulo: 'Compra' },     // Fase 3
+  ajustes: { titulo: 'Ajustes', pintar: () => pintarAjustes() },
 };
 
 function irA(vista) {
@@ -367,109 +376,200 @@ function irA(vista) {
   $$('.vista').forEach(s => { s.hidden = s.dataset.vista !== vista; });
   $$('.nav button').forEach(b => b.setAttribute('aria-current', b.dataset.vista === vista ? 'page' : 'false'));
   $('#fab').hidden = vista !== 'tareas';
-  $('#titulo').textContent = VISTAS[vista].titulo;
   VISTAS[vista].pintar && VISTAS[vista].pintar();
+  pintarTitulo();
   window.scrollTo(0, 0);
 }
 
-/* ----- Tareas ----- */
-const listaTareas = () => Object.entries(S.tareas).map(([id, t]) => ({ id, ...t })).filter(t => t.titulo);
-
-function ordenPendientes(a, b) {
-  const fa = ORDEN_FREQ.indexOf(a.frecuencia), fb = ORDEN_FREQ.indexOf(b.frecuencia);
-  return (fa - fb) || a.titulo.localeCompare(b.titulo, 'es');
+function pintarTitulo() {
+  $('#titulo').textContent = S.vista !== 'tareas' ? VISTAS[S.vista].titulo
+    : (S.dia === S.hoy ? 'Hoy · ' : '') + DIAS[S.dia];
 }
 
-function htmlTarea(t) {
-  const f = FRECUENCIAS[t.frecuencia];
-  const partes = [`<span class="zona" style="--c:${esc(colorZona(t.zona))}">${esc(t.zona || 'General')}</span>`];
-  if (f) partes.push(`<span>${f.nombre}</span>`);
-  if (t.hecha) {
-    partes.push(`<span>✓ ${esc(t.ultimaPor || '')} · ${cuando(t.ultimaEn)}</span>`);
-    if (toca(t)) partes.push('<span class="badge">Toca</span>');
-  } else if (t.ultimaEn) {
-    partes.push(`<span>Última: ${esc(t.ultimaPor || '')}, ${cuando(t.ultimaEn)}</span>`);
+/* ----- Modelo: tareas del plan y sus "ocurrencias" (una por día) ----- */
+const listaPlan = () => Object.entries(S.plan).map(([id, t]) => ({ id, ...t })).filter(t => t.titulo && t.dias);
+const diasDe = t => Object.keys(t.dias || {}).filter(k => t.dias[k]).map(k => +k.slice(1))
+  .filter(n => n >= 0 && n < 7).sort((a, b) => a - b);
+const nPersonas = () => Math.max(1, nombresMiembros().length);
+
+// Minutos que le tocan a una persona en esa tarea (si es de "Ambos", a partes iguales)
+const minPara = (t, persona) => t.resp === '*' ? (t.min || 0) / nPersonas() : (t.resp === persona ? (t.min || 0) : 0);
+
+function ocurrencias() {
+  const out = [];
+  for (const t of listaPlan()) {
+    for (const d of diasDe(t)) {
+      const k = 'd' + d;
+      const mv = t.mov && t.mov[k];
+      const h = t.hechos && t.hechos[k];
+      out.push({ t, id: t.id, src: d, dia: mv != null ? +mv : d, movida: mv != null, hecha: !!h, h });
+    }
   }
-  return `<li class="tarea${t.hecha ? ' hecha' : ''}" data-id="${esc(t.id)}">
-    <button class="tick" type="button" aria-label="${t.hecha ? 'Desmarcar' : 'Marcar como hecha'}: ${esc(t.titulo)}">
+  return out;
+}
+const visible = o => !S.quien || o.t.resp === '*' || o.t.resp === S.quien;
+const ordenZona = z => { const i = ZONAS.findIndex(x => x.nombre === z); return i < 0 ? 99 : i; };
+
+function htmlOcc(o) {
+  const t = o.t, key = o.id + '|' + o.src, abierta = S.abierta === key;
+  const comp = t.resp === '*';
+  const etiqueta = comp ? (nPersonas() === 2 ? 'Ambos' : 'Todos') : esc(t.resp || '—');
+  let mins;
+  if (S.quien) mins = `${fm(minPara(t, S.quien))} min${comp ? ' (tu parte)' : ''}`;
+  else mins = `${fm(t.min)} min${comp ? ` · ${fm(t.min / nPersonas())} c/u` : ''}`;
+  const partes = [
+    `<span class="zona" style="--c:${esc(colorZona(t.zona))}">${esc(t.zona || 'General')}</span>`,
+    `<span>${etiqueta} · ${mins}</span>`,
+  ];
+  if (t.tipo === 'pun') partes.push('<span class="badge pun">Puntual</span>');
+  if (o.movida) partes.push('<span class="badge">Pospuesta</span>');
+  if (o.hecha) partes.push(`<span>✓ ${esc(o.h.por || '')} · ${fmtHora.format(o.h.en)}</span>`);
+
+  const sig = (o.dia + 1) % 7;
+  const botPos = o.hecha ? '' :
+    `<button type="button" class="pos" data-acc="posponer">${o.dia === S.hoy ? 'Posponer a mañana' : 'Pasar al ' + DIAS[sig].toLowerCase()}</button>`;
+  const panel = abierta ? `<div class="panel">
+      ${t.nota ? `<p class="nota">${esc(t.nota)}</p>` : ''}
+      <div class="acc">${botPos}
+        <button type="button" data-acc="editar">Editar</button>
+        <button type="button" data-acc="duplicar">Duplicar a otro día</button>
+        <button type="button" data-acc="eliminar" class="peligro">Eliminar</button></div></div>` : '';
+
+  return `<li class="tarea${o.hecha ? ' hecha' : ''}${abierta ? ' abierta' : ''}" data-id="${esc(o.id)}" data-src="${o.src}" data-dia="${o.dia}">
+    <button class="tick" type="button" aria-label="${o.hecha ? 'Desmarcar' : 'Marcar como hecha'}: ${esc(t.titulo)}">
       <span><svg><use href="#i-check"/></svg></span></button>
-    <button class="tarea-info" type="button">
+    <button class="tarea-info" type="button" aria-expanded="${abierta}">
       <span class="tarea-titulo">${esc(t.titulo)}</span>
       <span class="tarea-meta">${partes.join('')}</span>
-    </button></li>`;
+    </button>
+    ${t.nota ? `<button class="info-btn${abierta ? ' on' : ''}" type="button" aria-label="Ver estándar / notas"><svg><use href="#i-info"/></svg></button>` : ''}
+    ${panel}</li>`;
 }
 
 function pintarTareas() {
   if (!S.store) return;
-  const todas = listaTareas();
-  const visibles = S.filtro === 'Todas' ? todas : todas.filter(t => (t.zona || 'General') === S.filtro);
-  const pendientes = visibles.filter(t => !t.hecha).sort(ordenPendientes);
-  const hechas = visibles.filter(t => t.hecha).sort((a, b) => (b.ultimaEn || 0) - (a.ultimaEn || 0));
+  if (S.quien && !nombresMiembros().includes(S.quien)) S.quien = '';
+  const todas = ocurrencias();
 
-  // Filtros: "Todas" + zonas con tareas (y cuántas faltan)
-  const zonasUsadas = [...new Set(todas.map(t => t.zona || 'General'))];
-  const orden = ZONAS.map(z => z.nombre);
-  zonasUsadas.sort((a, b) => ((orden.indexOf(a) + 1 || 99) - (orden.indexOf(b) + 1 || 99)) || a.localeCompare(b, 'es'));
-  if (S.filtro !== 'Todas' && !zonasUsadas.includes(S.filtro)) S.filtro = 'Todas';
-  const pend = z => todas.filter(t => !t.hecha && (z === 'Todas' || (t.zona || 'General') === z)).length;
-  $('#filtros').innerHTML = ['Todas', ...zonasUsadas].map(z =>
-    `<button class="filtro" role="tab" type="button" data-zona="${esc(z)}" aria-selected="${z === S.filtro}">${esc(z)}<b>${pend(z) || ''}</b></button>`
-  ).join('');
+  // Barra de días con progreso
+  $('#dias-barra').innerHTML = DIAS.map((_, d) => {
+    const o = todas.filter(x => x.dia === d && visible(x));
+    const hechas = o.filter(x => x.hecha).length;
+    const n = !o.length ? '' : hechas === o.length ? '<i class="punto" title="Todo hecho"></i>' : `${hechas}/${o.length}`;
+    return `<button class="dia${d === S.hoy ? ' hoy' : ''}" type="button" role="tab" data-dia="${d}" aria-selected="${d === S.dia}" aria-label="${DIAS[d]}">
+      <span class="l">${LETRAS[d]}</span><span class="n">${n}</span></button>`;
+  }).join('');
 
-  // Progreso
-  $('#prog-txt').textContent = visibles.length ? `${hechas.length} de ${visibles.length} hechas` : '';
-  $('#prog-bar').style.width = visibles.length ? (hechas.length / visibles.length * 100) + '%' : '0';
+  // Filtro por persona
+  const nombres = nombresMiembros();
+  $('#quien-barra').hidden = nombres.length === 0;
+  $('#quien-barra').innerHTML = ['', ...nombres].map(n =>
+    `<button type="button" role="tab" data-quien="${esc(n)}" aria-selected="${n === S.quien}">${n ? esc(n) : 'Todas'}</button>`).join('');
 
-  // Aviso: tareas hechas que vuelven a tocar
-  const tocan = todas.filter(toca);
-  $('#aviso-toca').hidden = !tocan.length;
-  $('#aviso-toca-txt').textContent = tocan.length === 1 ? '1 tarea vuelve a tocar' : `${tocan.length} tareas vuelven a tocar`;
+  // Resumen de minutos del día (completados / programados) por persona
+  const delDia = todas.filter(o => o.dia === S.dia);
+  $('#resumen-dia').hidden = !delDia.length || !nombres.length;
+  $('#resumen-dia').innerHTML = nombres.map(n => {
+    let prog = 0, hecho = 0;
+    delDia.forEach(o => { const m = minPara(o.t, n); prog += m; if (o.hecha) hecho += m; });
+    return `<div class="rm${n === S.quien ? ' sel' : ''}"><span>${esc(n)}</span><b>${fm(hecho)}/${fm(prog)} min</b>
+      <div class="bar"><i style="width:${prog ? Math.min(100, hecho / prog * 100) : 0}%"></i></div></div>`;
+  }).join('');
 
-  $('#lista-pendientes').innerHTML = pendientes.map(htmlTarea).join('');
-  $('#lista-hechas').innerHTML = hechas.map(htmlTarea).join('');
+  // Lista del día
+  const visibles = delDia.filter(visible);
+  const pend = visibles.filter(o => !o.hecha)
+    .sort((a, b) => ordenZona(a.t.zona) - ordenZona(b.t.zona) || a.t.titulo.localeCompare(b.t.titulo, 'es'));
+  const hechas = visibles.filter(o => o.hecha).sort((a, b) => (b.h.en || 0) - (a.h.en || 0));
+  $('#lista-pendientes').innerHTML = pend.map(htmlOcc).join('');
+  $('#lista-hechas').innerHTML = hechas.map(htmlOcc).join('');
   $('#bloque-hechas').hidden = !hechas.length;
   $('#hechas-titulo').textContent = `Hechas (${hechas.length})`;
 
+  $('#prog-txt').textContent = visibles.length ? `${hechas.length} de ${visibles.length} hechas` : '';
+  $('#prog-bar').style.width = visibles.length ? (hechas.length / visibles.length * 100) + '%' : '0';
+
   const vacio = $('#vacio');
-  vacio.hidden = pendientes.length > 0;
-  vacio.textContent = !S.tareasCargadas ? 'Cargando…'
-    : !visibles.length ? 'No hay tareas aquí. Pulsa + para añadir una.' : '¡Todo hecho! 🎉';
+  vacio.hidden = pend.length > 0;
+  vacio.textContent = !S.planCargado ? 'Cargando…'
+    : !todas.length ? 'Aún no hay tareas. Pulsa + y elige una del catálogo.'
+    : !visibles.length ? `No hay tareas el ${DIAS[S.dia].toLowerCase()}${S.quien ? ' para ' + S.quien : ''}.`
+    : '¡Todo hecho! 🎉';
+
+  pintarBalance(todas);
+  pintarTitulo();
 }
 
-function marcar(id) {
-  const t = S.tareas[id];
+/* ----- Balance semanal ----- */
+function pintarBalance(todas) {
+  const nombres = nombresMiembros();
+  const filas = nombres.map(n => {
+    let asig = 0, hech = 0, m = 0, mh = 0;
+    todas.forEach(o => {
+      if (o.t.resp === '*' || o.t.resp === n) {
+        const mm = minPara(o.t, n);
+        asig++; m += mm;
+        if (o.hecha) { hech++; mh += mm; }
+      }
+    });
+    return { n, asig, hech, m, mh };
+  });
+  const total = filas.reduce((a, f) => a + f.m, 0);
+  $('#balance-resumen').textContent = total ? filas.map(f => `${f.n} ${Math.round(f.m / total * 100)}%`).join(' · ') : '';
+  if (!total) { $('#balance-cuerpo').innerHTML = '<p class="bal-nota">Cuando haya tareas asignadas verás aquí el reparto de la semana.</p>'; return; }
+  let html = filas.map(f => `<div class="bal-fila">
+      <h4><span>${esc(f.n)}</span><small>${Math.round(f.m / total * 100)}% del total</small></h4>
+      <p>${f.hech}/${f.asig} tareas · ${fm(f.mh)}/${fm(f.m)} min hechos</p>
+      <div class="bar"><i style="width:${f.m ? f.mh / f.m * 100 : 0}%"></i></div></div>`).join('');
+  if (filas.length === 2) {
+    const dif = Math.abs(filas[0].m - filas[1].m);
+    html += `<p class="bal-nota">${dif < 1 ? '⚖️ Reparto equilibrado.' : `Diferencia: ${fm(dif)} min más para ${esc(filas[0].m > filas[1].m ? filas[0].n : filas[1].n)}.`}</p>`;
+  }
+  $('#balance-cuerpo').innerHTML = html;
+}
+
+/* ----- Acciones sobre las tareas ----- */
+function marcar(id, src) {
+  const t = S.plan[id];
   if (!t) return;
-  if (!S.persona) { abrirPersona(true, () => marcar(id)); return; }
-  const p = `tareas/${id}/`;
+  if (!S.persona) { abrirPersona(true, () => marcar(id, src)); return; }
+  const k = 'd' + src, p = `plan/${id}/hechos/${k}`;
+  const h = t.hechos && t.hechos[k];
   const t0 = ahora();
-  if (!t.hecha) {
+  if (!h) {
     const logId = S.store.clave();
     S.store.actualizar({
-      [p + 'hecha']: true,
-      [p + 'ultimaPor']: S.persona, [p + 'ultimaEn']: t0,
-      [p + 'prevPor']: t.ultimaPor ?? null, [p + 'prevEn']: t.ultimaEn ?? null,
-      [p + 'logId']: logId,
-      ['historial/' + logId]: { tareaId: id, titulo: t.titulo, zona: t.zona || '', por: S.persona, en: t0 },
+      [p]: { por: S.persona, en: t0, logId },
+      ['historial/' + logId]: { tareaId: id, titulo: t.titulo, zona: t.zona || '', por: S.persona, en: t0, dia: src },
     });
     vibrar();
   } else {
-    // Desmarcar. Si se marcó hace menos de 1 hora, se entiende como "me he equivocado" y se borra del historial.
-    const cambios = { [p + 'hecha']: false, [p + 'logId']: null };
-    if (t.ultimaEn && t0 - t.ultimaEn < 3600e3) {
-      cambios[p + 'ultimaPor'] = t.prevPor ?? null;
-      cambios[p + 'ultimaEn'] = t.prevEn ?? null;
-      if (t.logId) cambios['historial/' + t.logId] = null;
-    }
-    S.store.actualizar(cambios);
+    // Si se marcó hace menos de 1 hora se entiende como "me he equivocado": también sale del historial
+    const c = { [p]: null };
+    if (h.logId && t0 - (h.en || 0) < 3600e3) c['historial/' + h.logId] = null;
+    S.store.actualizar(c);
   }
 }
 
-function desmarcar(lista) {
-  if (!lista.length) return;
+function posponer(id, src, dia) {
+  const sig = (dia + 1) % 7;
+  S.store.actualizar({ [`plan/${id}/mov/d${src}`]: sig === src ? null : sig });
+  S.abierta = null;
+  toast('Movida al ' + DIAS[sig].toLowerCase());
+}
+
+function nuevaSemana() {
+  const ts = listaPlan();
+  if (!ts.length) { toast('Todavía no hay tareas'); return; }
+  const pun = ts.filter(t => t.tipo === 'pun'), rec = ts.filter(t => t.tipo !== 'pun');
+  if (!confirm(`¿Iniciar nueva semana?\n\n• Se desmarcan las tareas recurrentes (${rec.length}).\n• Se eliminan las puntuales (${pun.length}).\n• El reparto por días se mantiene.`)) return;
   const c = {};
-  lista.forEach(t => { c[`tareas/${t.id}/hecha`] = false; c[`tareas/${t.id}/logId`] = null; });
+  pun.forEach(t => { c['plan/' + t.id] = null; });
+  rec.forEach(t => { c[`plan/${t.id}/hechos`] = null; c[`plan/${t.id}/mov`] = null; });
   S.store.actualizar(c);
-  toast(lista.length === 1 ? '1 tarea desmarcada' : `${lista.length} tareas desmarcadas`);
+  S.abierta = null; S.dia = hoyIdx(); S.hoy = S.dia;
+  toast('Nueva semana lista');
+  if (S.vista !== 'tareas') location.hash = 'tareas';
 }
 
 /* ----- Ajustes ----- */
@@ -483,7 +583,14 @@ function pintarAjustes() {
   $('#aj-personas').innerHTML = nombresMiembros().map(n =>
     `<li><span>${esc(n)}${n === S.persona ? ' <small class="sub">(tú)</small>' : ''}</span>
      <button type="button" data-borrar="${esc(n)}">Quitar</button></li>`).join('') || '<li class="sub">Aún no hay nadie.</li>';
-  $('#aj-cargar').hidden = listaTareas().length > 0;
+
+  const cat = Object.entries(S.catalogo).map(([id, c]) => ({ id, ...c })).filter(c => c.titulo)
+    .sort((a, b) => a.titulo.localeCompare(b.titulo, 'es'));
+  $('#aj-cat-titulo').textContent = `Ver catálogo (${cat.length})`;
+  $('#aj-catalogo').innerHTML = cat.map(c =>
+    `<li><span>${esc(c.titulo)} <small class="sub">${fm(c.min)} min</small></span>
+     <button type="button" data-quitar-cat="${esc(c.id)}">Quitar</button></li>`).join('') || '<li class="sub">El catálogo está vacío.</li>';
+  $('#aj-cargar').hidden = cat.length > 0;
   $('#aj-version').textContent = 'Versión ' + VERSION;
 }
 
@@ -525,54 +632,163 @@ function abrir(id) {
 /* ----- Tarea (crear / editar) ----- */
 let tareaEditando = null;
 
+function marcarDias(lista) {
+  $$('#dt-dias input').forEach(i => { i.checked = lista.includes(+i.value); });
+}
+
 function abrirTarea(id) {
   tareaEditando = id || null;
-  const t = id ? S.tareas[id] : null;
+  const t = id ? S.plan[id] : null;
   const f = $('#form-tarea');
   f.reset();
   $('#dt-titulo').textContent = t ? 'Editar tarea' : 'Nueva tarea';
   f.titulo.value = t ? t.titulo : '';
   f.nota.value = t ? (t.nota || '') : '';
-  const zonaSel = t ? (t.zona || 'General') : (S.filtro !== 'Todas' ? S.filtro : (ZONAS[0] || {}).nombre || 'General');
+  f.min.value = t ? (t.min || 15) : 15;
+
+  $('#dt-dias').innerHTML = DIAS.map((d, i) =>
+    `<label><input type="checkbox" name="dia" value="${i}" aria-label="${d}"><span>${LETRAS[i]}</span></label>`).join('');
+  marcarDias(t ? diasDe(t) : [S.dia]);
+
+  const nombres = nombresMiembros();
+  const respSel = t ? (t.resp || '*') : (S.quien || (nombres.includes(S.persona) ? S.persona : '*'));
+  const opciones = nombres.map(n => ({ v: n, txt: n }));
+  if (t && t.resp && t.resp !== '*' && !nombres.includes(t.resp)) opciones.push({ v: t.resp, txt: t.resp });
+  opciones.push({ v: '*', txt: nombres.length === 2 ? 'Ambos (50/50)' : 'Todos (a partes iguales)' });
+  $('#dt-resp').innerHTML = opciones.map(o =>
+    `<label><input type="radio" name="resp" value="${esc(o.v)}" ${o.v === respSel ? 'checked' : ''}><span>${esc(o.txt)}</span></label>`).join('');
+
   const zonas = ZONAS.map(z => z.nombre);
-  if (!zonas.includes(zonaSel)) zonas.push(zonaSel);
+  const zonaSel = t ? (t.zona || zonas[0]) : zonas[0];
+  if (zonaSel && !zonas.includes(zonaSel)) zonas.push(zonaSel);
   $('#dt-zonas').innerHTML = zonas.map(z =>
     `<label><input type="radio" name="zona" value="${esc(z)}" ${z === zonaSel ? 'checked' : ''}><span><i class="zona" style="--c:${esc(colorZona(z))}"></i>${esc(z)}</span></label>`).join('');
-  const freqSel = t ? t.frecuencia : 'semanal';
-  $('#dt-freq').innerHTML = ORDEN_FREQ.map(k =>
-    `<label><input type="radio" name="frecuencia" value="${k}" ${k === freqSel ? 'checked' : ''}><span>${FRECUENCIAS[k].nombre}</span></label>`).join('');
-  $('#dt-eliminar').hidden = !t;
-  $('#dt-info').textContent = t && t.ultimaEn ? `Última vez: ${t.ultimaPor || '—'}, ${cuando(t.ultimaEn)}` : '';
+
+  $$('#dt-tipo input').forEach(i => { i.checked = i.value === (t && t.tipo === 'pun' ? 'pun' : 'rec'); });
+
+  $('#dt-info').textContent = t ? 'Los cambios se aplican a todos los días de esta tarea.' : '';
+  pintarCatalogoForm();
+  actualizarReparto();
   abrir('#dlg-tarea');
   if (!t) setTimeout(() => f.titulo.focus(), 60);
+}
+
+function pintarCatalogoForm() {
+  const f = $('#form-tarea');
+  const q = norm(f.titulo.value);
+  const items = Object.entries(S.catalogo).map(([id, c]) => ({ id, ...c })).filter(c => c.titulo && (!q || norm(c.titulo).includes(q)))
+    .sort((a, b) => a.titulo.localeCompare(b.titulo, 'es'));
+  $('#dt-catalogo').hidden = !!tareaEditando || !Object.keys(S.catalogo).length;
+  $('#dt-cat-lista').innerHTML = items.map(c =>
+    `<button type="button" data-cat="${esc(c.id)}">${esc(c.titulo)}<small>${fm(c.min)}′</small></button>`).join('')
+    || '<span class="sub">Sin coincidencias: se creará una tarea nueva.</span>';
+}
+
+function actualizarReparto() {
+  const f = $('#form-tarea');
+  const min = +f.min.value || 0;
+  const resp = (f.querySelector('input[name=resp]:checked') || {}).value;
+  $('#dt-reparto').textContent = resp === '*' && min ? `${fm(min / nPersonas())} min para cada uno` : '';
+  $$('#dt-min-rapidos button').forEach(b => b.classList.toggle('on', +b.dataset.min === min));
+}
+
+function elegirDelCatalogo(id) {
+  const c = S.catalogo[id];
+  if (!c) return;
+  const f = $('#form-tarea');
+  f.titulo.value = c.titulo;
+  f.min.value = c.min || 15;
+  f.nota.value = c.nota || '';
+  const r = f.querySelector(`input[name=zona][value="${CSS.escape(c.zona || '')}"]`);
+  if (r) r.checked = true;
+  actualizarReparto();
+  pintarCatalogoForm();
 }
 
 function guardarTarea(e) {
   e.preventDefault();
   const f = e.target;
   const titulo = f.titulo.value.trim();
+  const dias = $$('#dt-dias input:checked').map(i => +i.value);
+  const min = Math.round(+f.min.value);
   if (!titulo) { f.titulo.focus(); toast('Escribe el nombre de la tarea'); return; }
+  if (!dias.length) { toast('Elige al menos un día'); return; }
+  if (!(min >= 1)) { f.min.focus(); toast('Indica los minutos'); return; }
   const datos = {
-    titulo,
+    titulo, min,
     zona: (f.querySelector('input[name=zona]:checked') || {}).value || 'General',
-    frecuencia: (f.querySelector('input[name=frecuencia]:checked') || {}).value || 'semanal',
+    resp: (f.querySelector('input[name=resp]:checked') || {}).value || '*',
+    tipo: (f.querySelector('input[name=tipo]:checked') || {}).value || 'rec',
     nota: f.nota.value.trim(),
   };
-  if (tareaEditando && S.tareas[tareaEditando]) {
-    const p = `tareas/${tareaEditando}/`;
-    S.store.actualizar(Object.fromEntries(Object.entries(datos).map(([k, v]) => [p + k, v])));
+
+  if (tareaEditando && S.plan[tareaEditando]) {
+    const p = `plan/${tareaEditando}/`, c = {};
+    Object.entries(datos).forEach(([k, v]) => { c[p + k] = v; });
+    for (let d = 0; d < 7; d++) {
+      if (dias.includes(d)) c[p + 'dias/d' + d] = true;
+      else { c[p + 'dias/d' + d] = null; c[p + 'hechos/d' + d] = null; c[p + 'mov/d' + d] = null; }
+    }
+    S.store.actualizar(c);
+    toast('Tarea actualizada');
   } else {
-    S.store.actualizar({ ['tareas/' + S.store.clave()]: { ...datos, hecha: false, creada: ahora() } });
-    toast('Tarea añadida');
+    const c = {};
+    c['plan/' + S.store.clave()] = { ...datos, dias: Object.fromEntries(dias.map(d => ['d' + d, true])), creada: ahora() };
+    // Se guarda también en el catálogo (si no estaba ya)
+    const yaEsta = Object.values(S.catalogo).some(x => norm(x.titulo) === norm(titulo));
+    if (!yaEsta) c['catalogo/' + S.store.clave()] = { titulo, zona: datos.zona, min, nota: datos.nota };
+    S.store.actualizar(c);
+    if (!dias.includes(S.dia)) S.dia = dias[0];
+    toast(dias.length === 1 ? `Añadida el ${DIAS[dias[0]].toLowerCase()}` : `Añadida a ${dias.length} días`);
   }
   $('#dlg-tarea').close();
 }
 
-function eliminarTarea() {
-  const t = S.tareas[tareaEditando];
-  if (!t || !confirm(`¿Eliminar "${t.titulo}"?`)) return;
-  S.store.actualizar({ ['tareas/' + tareaEditando]: null });
-  $('#dlg-tarea').close();
+/* ----- Duplicar / eliminar ----- */
+let ctx = null;   // tarea sobre la que se está actuando { id, src, dia }
+
+function abrirDuplicar(id, src, dia) {
+  ctx = { id, src, dia };
+  $('#dd-sub').textContent = `«${S.plan[id].titulo}» — se crea una copia en el día que elijas.`;
+  $('#dd-dias').className = 'opciones dias-dup';
+  $('#dd-dias').innerHTML = DIAS.map((d, i) => `<button type="button" data-d="${i}" ${i === dia ? 'class="destacada"' : ''}>${d}</button>`).join('');
+  abrir('#dlg-duplicar');
+}
+
+function duplicar(dia) {
+  const t = ctx && S.plan[ctx.id];
+  if (!t) return;
+  S.store.actualizar({ ['plan/' + S.store.clave()]: {
+    titulo: t.titulo, zona: t.zona || '', resp: t.resp || '*', min: t.min || 15, nota: t.nota || '',
+    tipo: t.tipo || 'rec', dias: { ['d' + dia]: true }, creada: ahora(),
+  } });
+  $('#dlg-duplicar').close();
+  S.abierta = null;
+  toast('Duplicada en ' + DIAS[dia].toLowerCase());
+}
+
+function pedirEliminar(id, src) {
+  const t = S.plan[id];
+  if (!t) return;
+  ctx = { id, src };
+  if (diasDe(t).length <= 1) {
+    if (confirm(`¿Eliminar "${t.titulo}"?`)) borrar(true);
+    return;
+  }
+  $('#de-sub').textContent = `«${t.titulo}» está en ${diasDe(t).length} días.`;
+  $('#de-uno').textContent = `Quitarla solo del ${DIAS[src].toLowerCase()}`;
+  abrir('#dlg-eliminar');
+}
+
+function borrar(todos) {
+  const t = ctx && S.plan[ctx.id];
+  if (!t) return;
+  if (todos) S.store.actualizar({ ['plan/' + ctx.id]: null });
+  else S.store.actualizar({
+    [`plan/${ctx.id}/dias/d${ctx.src}`]: null, [`plan/${ctx.id}/hechos/d${ctx.src}`]: null, [`plan/${ctx.id}/mov/d${ctx.src}`]: null,
+  });
+  if ($('#dlg-eliminar').open) $('#dlg-eliminar').close();
+  S.abierta = null;
   toast('Tarea eliminada');
 }
 
@@ -605,23 +821,6 @@ function elegirPersona(nombre) {
   if (f) f();
 }
 
-/* ----- Reiniciar ----- */
-function abrirReiniciar() {
-  const hechas = listaTareas().filter(t => t.hecha);
-  const tocan = hechas.filter(toca);
-  const grupos = ORDEN_FREQ.map(k => ({ k, n: FRECUENCIAS[k].plural, l: hechas.filter(t => t.frecuencia === k) }))
-    .filter(g => g.l.length);
-  const opciones = [
-    { id: 'toca', txt: 'Las que ya vuelven a tocar', l: tocan, clase: 'destacada' },
-    ...grupos.map(g => ({ id: g.k, txt: g.n, l: g.l })),
-    { id: 'todas', txt: 'Todas las hechas', l: hechas },
-  ];
-  abrirReiniciar.opciones = opciones;
-  $('#dr-opciones').innerHTML = opciones.map(o =>
-    `<button type="button" class="${o.clase || ''}" data-op="${o.id}" ${o.l.length ? '' : 'disabled'}>${esc(o.txt)}<small>${o.l.length}</small></button>`).join('');
-  abrir('#dlg-reiniciar');
-}
-
 /* ----- Historial ----- */
 let dejarHistorial = null;
 
@@ -635,7 +834,6 @@ function abrirHistorial() {
 
 function pintarHistorial(datos) {
   const lista = Object.values(datos).filter(h => h && h.en).sort((a, b) => b.en - a.en);
-  // Resumen de los últimos 7 días por persona
   const cuenta = {};
   lista.filter(h => diasDesde(h.en) < 7).forEach(h => { cuenta[h.por] = (cuenta[h.por] || 0) + 1; });
   const resumen = Object.entries(cuenta).sort((a, b) => b[1] - a[1]);
@@ -665,35 +863,71 @@ function prepararEventos() {
   $$('.nav button').forEach(b => b.addEventListener('click', () => { location.hash = b.dataset.vista; }));
   window.addEventListener('hashchange', () => S.store && irA(location.hash.slice(1)));
 
-  // Lista de tareas
-  $('#filtros').addEventListener('click', e => {
-    const b = e.target.closest('[data-zona]');
-    if (b) { S.filtro = b.dataset.zona; pintarTareas(); }
+  // Días y filtro por persona
+  $('#dias-barra').addEventListener('click', e => {
+    const b = e.target.closest('[data-dia]');
+    if (b) { S.dia = +b.dataset.dia; S.abierta = null; pintarTareas(); }
   });
+  $('#quien-barra').addEventListener('click', e => {
+    const b = e.target.closest('[data-quien]');
+    if (b) { S.quien = b.dataset.quien; pintarTareas(); }
+  });
+
+  // Tarjetas
   const clicLista = e => {
     const li = e.target.closest('.tarea');
     if (!li) return;
-    if (e.target.closest('.tick')) marcar(li.dataset.id);
-    else if (e.target.closest('.tarea-info')) abrirTarea(li.dataset.id);
+    const id = li.dataset.id, src = +li.dataset.src, dia = +li.dataset.dia;
+    const acc = e.target.closest('[data-acc]');
+    if (acc) {
+      const a = acc.dataset.acc;
+      if (a === 'posponer') posponer(id, src, dia);
+      else if (a === 'editar') abrirTarea(id);
+      else if (a === 'duplicar') abrirDuplicar(id, src, dia);
+      else if (a === 'eliminar') pedirEliminar(id, src);
+    } else if (e.target.closest('.tick')) marcar(id, src);
+    else if (e.target.closest('.tarea-info, .info-btn')) {
+      const key = id + '|' + src;
+      S.abierta = S.abierta === key ? null : key;
+      pintarTareas();
+    }
   };
   $('#lista-pendientes').addEventListener('click', clicLista);
   $('#lista-hechas').addEventListener('click', clicLista);
   $('#fab').addEventListener('click', () => abrirTarea(null));
-  $('#btn-reiniciar').addEventListener('click', abrirReiniciar);
   $('#btn-historial').addEventListener('click', abrirHistorial);
-  $('#aviso-toca-btn').addEventListener('click', () => desmarcar(listaTareas().filter(toca)));
+  $('#btn-semana').addEventListener('click', nuevaSemana);
   $('#btn-persona').addEventListener('click', () => abrirPersona(false));
 
-  // Diálogos
-  $('#form-tarea').addEventListener('submit', guardarTarea);
-  $('#dt-eliminar').addEventListener('click', eliminarTarea);
-  $('#dr-opciones').addEventListener('click', e => {
-    const b = e.target.closest('[data-op]');
-    if (!b) return;
-    const op = (abrirReiniciar.opciones || []).find(o => o.id === b.dataset.op);
-    if (op) desmarcar(op.l);
-    $('#dlg-reiniciar').close();
+  // Formulario de tarea
+  const ft = $('#form-tarea');
+  ft.addEventListener('submit', guardarTarea);
+  ft.titulo.addEventListener('input', pintarCatalogoForm);
+  ft.min.addEventListener('input', actualizarReparto);
+  ft.addEventListener('change', e => { if (e.target.name === 'resp') actualizarReparto(); });
+  $('#dt-cat-lista').addEventListener('click', e => {
+    const b = e.target.closest('[data-cat]');
+    if (b) elegirDelCatalogo(b.dataset.cat);
   });
+  $('#dt-min-rapidos').addEventListener('click', e => {
+    const b = e.target.closest('[data-min]');
+    if (b) { ft.min.value = b.dataset.min; actualizarReparto(); }
+  });
+  $('#dt-dias').closest('fieldset').addEventListener('click', e => {
+    const b = e.target.closest('[data-rapido]');
+    if (!b) return;
+    marcarDias(b.dataset.rapido === 'lv' ? [0, 1, 2, 3, 4] : b.dataset.rapido === 'fin' ? [5, 6] : [0, 1, 2, 3, 4, 5, 6]);
+  });
+
+  // Duplicar / eliminar
+  $('#dd-dias').addEventListener('click', e => {
+    const b = e.target.closest('[data-d]');
+    if (b) duplicar(+b.dataset.d);
+  });
+  $('#de-uno').addEventListener('click', () => borrar(false));
+  $('#de-todos').addEventListener('click', () => borrar(true));
+
+  // Persona e historial
   $('#dp-lista').addEventListener('click', e => {
     const b = e.target.closest('[data-nombre]');
     if (b) elegirPersona(b.dataset.nombre);
@@ -706,7 +940,6 @@ function prepararEventos() {
   });
   $('#dlg-historial').addEventListener('close', () => { dejarHistorial && dejarHistorial(); dejarHistorial = null; });
   $$('dialog').forEach(d => {
-    // Tocar fuera de la hoja la cierra (salvo que sea obligatorio elegir persona)
     d.addEventListener('click', e => { if (e.target === d && !d.dataset.obligatorio) d.close(); });
     d.addEventListener('cancel', e => { if (d.dataset.obligatorio) e.preventDefault(); });
     $$('[data-cerrar]', d).forEach(b => b.addEventListener('click', () => d.close()));
@@ -726,18 +959,27 @@ function prepararEventos() {
     const b = e.target.closest('[data-borrar]');
     if (b) quitarMiembro(b.dataset.borrar);
   });
+  $('#aj-catalogo').addEventListener('click', e => {
+    const b = e.target.closest('[data-quitar-cat]');
+    if (b) S.store.actualizar({ ['catalogo/' + b.dataset.quitarCat]: null });
+  });
+  $('#aj-semana').addEventListener('click', nuevaSemana);
   $('#aj-compartir').addEventListener('click', compartir);
   $('#aj-cargar').addEventListener('click', () => {
-    S.store.actualizar(cambiosTareasIniciales(S.store));
-    toast('Tareas cargadas');
-    location.hash = 'tareas';
+    S.store.actualizar({ ...catalogoInicial(S.store), 'meta/catalogoInicial': true });
+    toast('Catálogo cargado');
   });
   $('#aj-salir').addEventListener('click', () => {
     if (confirm('Saldrás de la casa en este móvil (los datos no se borran). Para volver necesitarás el código. ¿Continuar?')) salir();
   });
 
-  // Al volver a la app (p. ej. al día siguiente), refrescar "hoy/ayer" y lo que vuelve a tocar
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && S.store) pintarTareas(); });
+  // Al volver a la app (p. ej. al día siguiente), saltar al día de hoy si ha cambiado la fecha
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || !S.store) return;
+    const h = hoyIdx();
+    if (h !== S.hoy) { S.hoy = h; S.dia = h; S.abierta = null; }
+    pintarTareas();
+  });
 }
 
 iniciar();
