@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Casa</title>
+  <meta name="description" content="Tareas de casa compartidas en tiempo real">
+  <meta name="theme-color" content="#0f766e">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Casa">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- Iconos reutilizables -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-tareas" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3.5" width="16" height="17" rx="3"/><path d="M8 9l1.5 1.5L12 8M8 15l1.5 1.5L12 14M14.5 9.5H17M14.5 15.5H17"/></g></symbol>
+  <symbol id="i-compra" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h2.2l2.3 11h10.8L20.5 7.5H6.4"/><circle cx="9.5" cy="19" r="1.4"/><circle cx="17" cy="19" r="1.4"/></g></symbol>
+  <symbol id="i-planning" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></g></symbol>
+  <symbol id="i-ajustes" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></g></symbol>
+  <symbol id="i-mas" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-reiniciar" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4.5v4h4"/></g></symbol>
+  <symbol id="i-historial" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></g></symbol>
+  <symbol id="i-persona" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/></g></symbol>
+  <symbol id="i-casa" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5L12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path d="M9 14l2 2 4-4"/></g></symbol>
+</svg>
+
+<!-- ============ PANTALLA DE ENTRADA (PIN) ============ -->
+<main id="pantalla-pin" class="pin" hidden>
+  <div class="pin-caja">
+    <img src="icons/icon-192.png" alt="" class="pin-logo" width="72" height="72">
+    <h1>Casa</h1>
+    <p class="sub">Escribe el código de vuestra casa</p>
+
+    <form id="form-pin" autocomplete="off">
+      <input id="pin-input" type="password" inputmode="text" autocomplete="off" autocapitalize="off"
+             spellcheck="false" placeholder="Código de la casa" aria-label="Código de la casa" required minlength="4">
+      <button class="btn btn-grande" type="submit">Entrar</button>
+    </form>
+    <p id="pin-error" class="error" role="alert"></p>
+
+    <form id="form-nueva" class="nueva" hidden>
+      <p><strong>No existe ninguna casa con este código.</strong><br>¿Queréis crear una nueva?</p>
+      <label class="campo"><span>Nombre de la casa</span>
+        <input name="nombre" value="Nuestra casa" maxlength="30" required>
+      </label>
+      <label class="check"><input type="checkbox" name="semilla" checked> Empezar con las tareas del Excel</label>
+      <button class="btn btn-grande" type="submit">Crear casa</button>
+      <button class="btn btn-texto" type="button" id="btn-otra-vez">Me he equivocado de código</button>
+    </form>
+
+    <p id="aviso-demo" class="aviso-demo" hidden>
+      <strong>Modo demo:</strong> aún no has pegado las claves de Firebase en <code>config.js</code>.
+      Todo se guarda solo en este navegador.
+    </p>
+  </div>
+</main>
+
+<!-- ============ APP ============ -->
+<div id="pantalla-app" hidden>
+  <header class="cabecera">
+    <div>
+      <h1 id="titulo">Tareas</h1>
+      <p class="cabecera-sub"><span id="nombre-casa">Casa</span> <span id="sync" class="sync"></span></p>
+    </div>
+    <button id="btn-persona" class="chip-persona" type="button" aria-label="Cambiar de persona">
+      <svg><use href="#i-persona"/></svg><span id="persona-actual">¿Quién?</span>
+    </button>
+  </header>
+
+  <!-- Vista: TAREAS -->
+  <section class="vista" data-vista="tareas">
+    <div class="filtros" id="filtros" role="tablist" aria-label="Filtrar por zona"></div>
+
+    <div class="barra">
+      <div class="progreso">
+        <span id="prog-txt"></span>
+        <div class="progreso-bar"><i id="prog-bar"></i></div>
+      </div>
+      <button class="btn-icono" id="btn-historial" type="button" aria-label="Historial"><svg><use href="#i-historial"/></svg></button>
+      <button class="btn-icono" id="btn-reiniciar" type="button" aria-label="Reiniciar tareas"><svg><use href="#i-reiniciar"/></svg></button>
+    </div>
+
+    <div id="aviso-toca" class="aviso" hidden>
+      <span id="aviso-toca-txt"></span>
+      <button class="btn btn-mini" id="aviso-toca-btn" type="button">Desmarcar</button>
+    </div>
+
+    <ul id="lista-pendientes" class="lista"></ul>
+    <p id="vacio" class="vacio" hidden></p>
+
+    <details id="bloque-hechas" class="hechas">
+      <summary id="hechas-titulo">Hechas</summary>
+      <ul id="lista-hechas" class="lista"></ul>
+    </details>
+  </section>
+
+  <!-- Vista: COMPRA (Fase 2) -->
+  <section class="vista" data-vista="compra" hidden>
+    <div class="proximamente">
+      <svg><use href="#i-compra"/></svg>
+      <h2>Lista de la compra</h2>
+      <p>Próximamente: apuntad lo que falta durante la semana y tachadlo en el súper. Se sincronizará igual que las tareas.</p>
+    </div>
+  </section>
+
+  <!-- Vista: PLANNING (Fase 2) -->
+  <section class="vista" data-vista="planning" hidden>
+    <div class="proximamente">
+      <svg><use href="#i-planning"/></svg>
+      <h2>Planning semanal</h2>
+      <p>Próximamente: reparto de las tareas por días y por persona, como en vuestro Excel.</p>
+    </div>
+  </section>
+
+  <!-- Vista: AJUSTES -->
+  <section class="vista" data-vista="ajustes" hidden>
+    <div class="tarjeta">
+      <h3>Casa</h3>
+      <label class="campo"><span>Nombre</span><input id="aj-nombre" maxlength="30"></label>
+      <p id="aj-estado" class="sub"></p>
+    </div>
+
+    <div class="tarjeta">
+      <h3>Personas</h3>
+      <ul id="aj-personas" class="lista-simple"></ul>
+      <form id="aj-form-persona" class="fila-add">
+        <input name="nombre" placeholder="Nombre" maxlength="20" autocomplete="off" required>
+        <button class="btn" type="submit">Añadir</button>
+      </form>
+    </div>
+
+    <div class="tarjeta">
+      <h3>Invitar a la casa</h3>
+      <p class="sub">Pásales el enlace y, aparte, el código de la casa.</p>
+      <button id="aj-compartir" class="btn btn-sec" type="button">Compartir enlace</button>
+    </div>
+
+    <div class="tarjeta">
+      <button id="aj-cargar" class="btn btn-sec" type="button" hidden>Cargar las tareas del Excel</button>
+      <button id="aj-salir" class="btn btn-peligro" type="button">Salir de esta casa en este móvil</button>
+    </div>
+    <p class="version" id="aj-version"></p>
+  </section>
+
+  <button id="fab" class="fab" type="button" aria-label="Nueva tarea"><svg><use href="#i-mas"/></svg></button>
+
+  <nav class="nav" aria-label="Secciones">
+    <button data-vista="tareas"   type="button"><svg><use href="#i-tareas"/></svg>Tareas</button>
+    <button data-vista="compra"   type="button"><svg><use href="#i-compra"/></svg>Compra</button>
+    <button data-vista="planning" type="button"><svg><use href="#i-planning"/></svg>Planning</button>
+    <button data-vista="ajustes"  type="button"><svg><use href="#i-ajustes"/></svg>Ajustes</button>
+  </nav>
+</div>
+
+<!-- ============ DIÁLOGOS ============ -->
+<dialog id="dlg-tarea" class="hoja">
+  <form id="form-tarea" class="hoja-in" novalidate>
+    <h2 id="dt-titulo">Nueva tarea</h2>
+    <label class="campo"><span>Tarea</span>
+      <input name="titulo" maxlength="60" autocomplete="off" placeholder="Ej. Limpiar el baño">
+    </label>
+    <fieldset class="campo"><legend>Zona</legend><div class="chips" id="dt-zonas"></div></fieldset>
+    <fieldset class="campo"><legend>¿Cada cuánto?</legend><div class="chips" id="dt-freq"></div></fieldset>
+    <label class="campo"><span>Nota (opcional)</span>
+      <textarea name="nota" rows="2" maxlength="200"></textarea>
+    </label>
+    <p id="dt-info" class="sub"></p>
+    <div class="acciones">
+      <button type="button" id="dt-eliminar" class="btn btn-peligro">Eliminar</button>
+      <span class="hueco"></span>
+      <button type="button" class="btn btn-sec" data-cerrar>Cancelar</button>
+      <button type="submit" class="btn">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlg-persona" class="hoja">
+  <div class="hoja-in">
+    <h2>¿Quién eres?</h2>
+    <p class="sub">Se guarda solo en este móvil. Lo puedes cambiar cuando quieras tocando tu nombre arriba.</p>
+    <div id="dp-lista" class="personas"></div>
+    <form id="dp-form" class="fila-add">
+      <input name="nombre" placeholder="Escribe tu nombre" maxlength="20" autocomplete="off" required>
+      <button class="btn" type="submit">Añadir</button>
+    </form>
+  </div>
+</dialog>
+
+<dialog id="dlg-reiniciar" class="hoja">
+  <div class="hoja-in">
+    <h2>Reiniciar tareas</h2>
+    <p class="sub">Desmarca las tareas hechas para volver a hacerlas. El historial se conserva.</p>
+    <div id="dr-opciones" class="opciones"></div>
+    <button type="button" class="btn btn-sec btn-ancho" data-cerrar>Cerrar</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-historial" class="hoja">
+  <div class="hoja-in">
+    <h2>Historial</h2>
+    <div id="dh-resumen" class="resumen"></div>
+    <div id="dh-lista" class="historial"></div>
+    <button type="button" class="btn btn-sec btn-ancho" data-cerrar>Cerrar</button>
+  </div>
+</dialog>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="config.js"></script>
+<script src="datos-iniciales.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
