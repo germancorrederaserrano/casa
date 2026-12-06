@@ -1,6 +1,6 @@
 'use strict';
 /* =============================================================
-   CASA v2 · Tareas por días, en tiempo real
+   CASA v3 · Tareas por días + lista de la compra, en tiempo real
    -------------------------------------------------------------
    1. Utilidades
    2. Almacenamiento: Firebase (real) o modo demo (este navegador)
@@ -16,10 +16,12 @@
                      tipo ('rec'|'pun'), dias{d0..d6}, hechos{dN:{por,en}}, mov{dN:dia}
      catalogo/<id>   tareas habituales (titulo, zona, min, nota)
      historial/<id>  quién hizo qué y cuándo
+     compra/<id>     producto: nombre, por, en, carro (true = ya en el carro), carroPor, carroEn
+     habituales/<k>  productos más añadidos: nombre, n (veces), ult
    (La v1 guardaba en tareas/: esos datos no se tocan.)
    ============================================================= */
 
-const VERSION = '2.0.0';
+const VERSION = '3.0.0';
 const SDK_FIREBASE = 'https://www.gstatic.com/firebasejs/10.12.2/';
 
 /* ---------- 1. Utilidades ---------- */
@@ -211,8 +213,10 @@ const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ
 
 const S = {
   db: null, store: null,
-  meta: {}, miembros: {}, plan: {}, catalogo: {},
+  meta: {}, miembros: {}, plan: {}, catalogo: {}, compra: {}, habituales: {},
   metaCargada: false, miembrosCargados: false, planCargado: false, catalogoCargado: false, sembrado: false,
+  compraCargada: false, habitualesCargados: false, sembradoHab: false,
+  quienAuto: false,          // ya se ha puesto el filtro en la persona de este móvil
   persona: LS.get('casa.persona') || '',
   quien: '',                 // filtro: '' = todas, o nombre de una persona
   hoy: hoyIdx(),
@@ -254,10 +258,11 @@ function entrar(clave) {
 
   S.subs.push(S.store.escuchar('meta', v => {
     S.meta = v || {}; S.metaCargada = true;
-    pintarCabecera(); pintarAjustes(); semillaCatalogo();
+    pintarCabecera(); pintarAjustes(); semillaCatalogo(); semillaHabituales();
   }));
   S.subs.push(S.store.escuchar('miembros', v => {
     S.miembros = v || {}; S.miembrosCargados = true;
+    filtroPersonaAuto();
     pintarCabecera(); pintarAjustes(); pintarPersonas(); pintarTareas();
     comprobarPersona();
   }));
@@ -266,6 +271,10 @@ function entrar(clave) {
     S.catalogo = v || {}; S.catalogoCargado = true;
     pintarAjustes(); semillaCatalogo();
     if ($('#dlg-tarea').open) pintarCatalogoForm();
+  }));
+  S.subs.push(S.store.escuchar('compra', v => { S.compra = v || {}; S.compraCargada = true; pintarCompra(); }));
+  S.subs.push(S.store.escuchar('habituales', v => {
+    S.habituales = v || {}; S.habitualesCargados = true; semillaHabituales(); pintarCompra();
   }));
   S.store.conexion(c => { S.conectado = c; pintarCabecera(); });
 
@@ -291,6 +300,13 @@ function comprobarPersona() {
     if (S.persona) { S.persona = ''; LS.del('casa.persona'); pintarCabecera(); }
     abrirPersona(true);
   }
+}
+
+// Al abrir la app, el filtro de tareas se pone solo en la persona de este móvil (luego se puede cambiar)
+function filtroPersonaAuto() {
+  if (S.quienAuto || !S.persona || !nombresMiembros().includes(S.persona)) return;
+  S.quien = S.persona;
+  S.quienAuto = true;
 }
 
 function pintarCabecera() {
@@ -366,7 +382,7 @@ async function crearCasa(e) {
 /* ---------- 5. Vistas ---------- */
 const VISTAS = {
   tareas:  { titulo: 'Tareas',  pintar: () => pintarTareas() },
-  compra:  { titulo: 'Compra' },     // Fase 3
+  compra:  { titulo: 'Lista de la compra', pintar: () => pintarCompra() },
   ajustes: { titulo: 'Ajustes', pintar: () => pintarAjustes() },
 };
 
@@ -622,6 +638,131 @@ async function compartir() {
   }
 }
 
+/* ----- Lista de la compra ----- */
+const SECCIONES = (window.SECCIONES_COMPRA || []).filter(s => s && s.id);
+// Palabras clave → sección. Gana la más larga; si empatan, la sección más específica (la de más abajo).
+const CLAVES_COMPRA = SECCIONES.flatMap((s, i) => (s.palabras || []).map(p => ({ p: norm(p).trim(), i })))
+  .filter(k => k.p).sort((a, b) => b.p.length - a.p.length || b.i - a.i);
+const textoBusqueda = s => ' ' + norm(s).replace(/[^a-z0-9ñ]+/g, ' ').trim() + ' ';
+function seccionDe(nombre) {
+  const t = textoBusqueda(nombre);
+  const k = CLAVES_COMPRA.find(k => t.includes(' ' + k.p));
+  return k ? SECCIONES[k.i] : (SECCIONES.find(s => s.id === 'otros') || { id: 'otros', nombre: 'Otros', emoji: '📦' });
+}
+const claveProducto = s => norm(s).replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 60) || 'x';
+const capitalizar = s => s.charAt(0).toUpperCase() + s.slice(1);
+const listaCompra = () => Object.entries(S.compra).map(([id, p]) => ({ id, ...p })).filter(p => p.nombre);
+
+function semillaHabituales() {
+  if (!S.metaCargada || !S.habitualesCargados || S.sembradoHab) return;
+  S.sembradoHab = true;
+  if (S.meta.habitualesInicial || Object.keys(S.habituales).length) return;
+  const c = { 'meta/habitualesInicial': true };
+  (window.HABITUALES_INICIALES || []).forEach((n, i) => {
+    c['habituales/' + claveProducto(n)] = { nombre: n, n: 0, ult: i };
+  });
+  S.store.actualizar(c);
+}
+
+// Añade uno o varios productos ("leche, pan, huevos")
+function anadirCompra(texto) {
+  const nombres = String(texto || '').split(/[,;\n]+/).map(s => s.trim().replace(/\s+/g, ' ')).filter(Boolean);
+  if (!nombres.length) return;
+  const todos = listaCompra(), c = {}, t0 = ahora();
+  let nuevos = 0, ya = 0;
+  nombres.forEach(n => {
+    n = capitalizar(n.slice(0, 80));
+    const k = claveProducto(n);
+    const existe = todos.find(p => claveProducto(p.nombre) === k);
+    if (existe && !existe.carro) { ya++; return; }
+    if (existe) {
+      // Estaba en el carro: vuelve a la lista
+      c[`compra/${existe.id}/carro`] = false; c[`compra/${existe.id}/carroPor`] = null; c[`compra/${existe.id}/carroEn`] = null;
+    } else {
+      c['compra/' + S.store.clave()] = { nombre: n, por: S.persona || '', en: t0 + nuevos, carro: false };
+    }
+    nuevos++;
+    const h = S.habituales[k];
+    c['habituales/' + k] = { nombre: h ? h.nombre : n, n: ((h && h.n) || 0) + 1, ult: t0 };
+  });
+  if (Object.keys(c).length) S.store.actualizar(c);
+  if (ya && !nuevos) toast(ya === 1 ? 'Ya está en la lista' : 'Ya están en la lista');
+  else if (nuevos > 1) toast(`${nuevos} productos añadidos`);
+  vibrar();
+}
+
+function alCarro(id, si) {
+  S.store.actualizar(si
+    ? { [`compra/${id}/carro`]: true, [`compra/${id}/carroPor`]: S.persona || '', [`compra/${id}/carroEn`]: ahora() }
+    : { [`compra/${id}/carro`]: false, [`compra/${id}/carroPor`]: null, [`compra/${id}/carroEn`]: null });
+  vibrar();
+}
+
+function vaciarCarro() {
+  const enCarro = listaCompra().filter(p => p.carro);
+  if (!enCarro.length) return;
+  if (!confirm(`¿Vaciar el carro?\n\nSe quitan los ${enCarro.length} productos ya comprados. Lo que siga pendiente se queda en la lista.`)) return;
+  const c = {};
+  enCarro.forEach(p => { c['compra/' + p.id] = null; });
+  S.store.actualizar(c);
+  $('#carro').open = false;
+  toast('Carro vaciado');
+}
+
+function htmlProducto(p, enCarro) {
+  return `<li class="prod" data-id="${esc(p.id)}">
+    <button class="prod-btn" type="button" aria-label="${enCarro ? 'Devolver a la lista' : 'Al carro'}: ${esc(p.nombre)}">
+      <span class="prod-check"><svg><use href="#i-check"/></svg></span>
+      <span class="prod-nombre">${esc(p.nombre)}</span>
+      ${enCarro && p.carroPor ? `<small>${esc(p.carroPor)}</small>` : ''}
+    </button>
+    ${enCarro ? '' : `<button class="prod-x" type="button" aria-label="Quitar ${esc(p.nombre)} de la lista">×</button>`}
+  </li>`;
+}
+
+function pintarCompra() {
+  if (!S.store) return;
+  const todos = listaCompra();
+  const pend = todos.filter(p => !p.carro);
+  const carro = todos.filter(p => p.carro).sort((a, b) => (b.carroEn || 0) - (a.carroEn || 0));
+
+  // Insignia en la barra inferior
+  const badge = $('#compra-badge');
+  badge.hidden = !pend.length;
+  badge.textContent = pend.length > 99 ? '99+' : pend.length;
+
+  // Habituales: los 15 más añadidos que no estén ya pendientes
+  const pendK = new Set(pend.map(p => claveProducto(p.nombre)));
+  const hab = Object.entries(S.habituales).map(([k, h]) => ({ k, ...h }))
+    .filter(h => h.nombre && !pendK.has(claveProducto(h.nombre)))
+    .sort((a, b) => (b.n || 0) - (a.n || 0) || (b.ult || 0) - (a.ult || 0)).slice(0, 15);
+  $('#habituales').hidden = !hab.length;
+  $('#habituales').innerHTML = hab.map(h => `<button type="button" data-hab="${esc(h.nombre)}">${esc(h.nombre)}</button>`).join('');
+
+  // Pendientes agrupados por sección (solo las que tienen algo)
+  const grupos = SECCIONES.map(s => ({ s, items: [] }));
+  const otros = grupos.find(g => g.s.id === 'otros') || grupos[grupos.length - 1];
+  pend.forEach(p => {
+    const s = seccionDe(p.nombre);
+    (grupos.find(g => g.s.id === s.id) || otros).items.push(p);
+  });
+  $('#compra-lista').innerHTML = grupos.filter(g => g.items.length).map(g => {
+    g.items.sort((a, b) => (a.en || 0) - (b.en || 0));
+    return `<section class="seccion-compra"><h3><span>${g.s.emoji || ''} ${esc(g.s.nombre)}</span><span>${g.items.length}</span></h3>
+      <ul class="lista-compra">${g.items.map(p => htmlProducto(p, false)).join('')}</ul></section>`;
+  }).join('');
+
+  const vacio = $('#compra-vacio');
+  vacio.hidden = pend.length > 0;
+  vacio.textContent = !S.compraCargada ? 'Cargando…' : carro.length ? '¡Todo en el carro! 🛒' : 'No falta nada. Escribe arriba lo que se acabe.';
+
+  // Carro
+  $('#carro').hidden = !carro.length;
+  $('#carro-titulo').textContent = `🛒 En el carro (${carro.length})`;
+  $('#carro-lista').innerHTML = carro.map(p => htmlProducto(p, true)).join('');
+  if (S.vista === 'compra') pintarTitulo();
+}
+
 /* ---------- 6. Diálogos ---------- */
 function abrir(id) {
   const d = $(id);
@@ -816,7 +957,8 @@ function elegirPersona(nombre) {
   const d = $('#dlg-persona');
   d.dataset.obligatorio = '';
   d.close();
-  pintarCabecera(); pintarAjustes();
+  S.quien = nombre; S.quienAuto = true;
+  pintarCabecera(); pintarAjustes(); pintarTareas();
   const f = trasElegirPersona; trasElegirPersona = null;
   if (f) f();
 }
@@ -898,6 +1040,31 @@ function prepararEventos() {
   $('#btn-historial').addEventListener('click', abrirHistorial);
   $('#btn-semana').addEventListener('click', nuevaSemana);
   $('#btn-persona').addEventListener('click', () => abrirPersona(false));
+
+  // Compra
+  $('#compra-form').addEventListener('submit', e => {
+    e.preventDefault();
+    const inp = $('#compra-input');
+    anadirCompra(inp.value);
+    inp.value = '';
+    inp.focus();
+  });
+  $('#habituales').addEventListener('click', e => {
+    const b = e.target.closest('[data-hab]');
+    if (b) anadirCompra(b.dataset.hab);
+  });
+  const clicCompra = enCarro => e => {
+    const li = e.target.closest('.prod');
+    if (!li) return;
+    const id = li.dataset.id;
+    if (e.target.closest('.prod-x')) { S.store.actualizar({ ['compra/' + id]: null }); return; }
+    if (!e.target.closest('.prod-btn')) return;
+    li.classList.add('saliendo');               // se desliza suavemente antes de moverse
+    setTimeout(() => alCarro(id, !enCarro), 170);
+  };
+  $('#compra-lista').addEventListener('click', clicCompra(false));
+  $('#carro-lista').addEventListener('click', clicCompra(true));
+  $('#btn-vaciar').addEventListener('click', vaciarCarro);
 
   // Formulario de tarea
   const ft = $('#form-tarea');

@@ -374,3 +374,65 @@ h1, h2, h3 { margin: 0; line-height: 1.2; }
 .plegable[open] summary { margin-bottom: 6px; }
 .badge.pun { background: var(--primario-claro); color: var(--primario); }
 .opciones.dias-dup { grid-template-columns: repeat(2, 1fr); }
+
+/* =================== V3 · COMPRA =================== */
+.nav-ico { position: relative; display: grid; }
+.nav-ico b {
+  position: absolute; top: -6px; right: -12px; min-width: 18px; height: 18px; padding: 0 5px;
+  border-radius: 99px; background: var(--peligro); color: #fff; font-size: 11px; font-weight: 700;
+  display: grid; place-items: center; line-height: 1;
+}
+
+.compra-add { display: flex; gap: 8px; margin: 4px 0 10px; position: sticky; top: calc(74px + env(safe-area-inset-top)); z-index: 4; }
+.compra-add input {
+  flex: 1; min-width: 0; min-height: 54px; padding: 0 16px; border-radius: 14px;
+  border: 1.5px solid var(--linea); background: var(--tarjeta); box-shadow: var(--sombra);
+}
+.compra-add input:focus { outline: none; border-color: var(--primario); }
+.compra-add .btn { width: 54px; min-height: 54px; padding: 0; display: grid; place-items: center; border-radius: 14px; }
+
+.habituales { display: flex; gap: 8px; overflow-x: auto; padding: 2px 16px 12px; margin: 0 -16px; scrollbar-width: none; }
+.habituales::-webkit-scrollbar { display: none; }
+.habituales button {
+  flex: none; min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1.5px dashed var(--anillo);
+  background: transparent; font-size: 15px; font-weight: 500; white-space: nowrap;
+}
+.habituales button::before { content: "+ "; color: var(--primario); font-weight: 700; }
+.habituales button:active { background: var(--primario-claro); }
+
+.seccion-compra { margin-bottom: 14px; }
+.seccion-compra h3 {
+  font-size: 13px; text-transform: uppercase; letter-spacing: .5px; color: var(--suave);
+  margin: 0 2px 8px; display: flex; justify-content: space-between;
+}
+.lista-compra { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.prod {
+  display: flex; align-items: center; background: var(--tarjeta); border-radius: var(--radio);
+  box-shadow: var(--sombra); transition: opacity .18s, transform .18s;
+}
+.prod.saliendo { opacity: 0; transform: translateY(10px) scale(.98); }
+.prod-btn {
+  flex: 1; min-width: 0; min-height: 60px; display: flex; align-items: center; gap: 14px;
+  padding: 0 8px 0 16px; border: 0; background: none; text-align: left;
+}
+.prod-check { flex: none; width: 28px; height: 28px; border-radius: 9px; border: 2.5px solid var(--anillo); display: grid; place-items: center; color: transparent; }
+.prod-check svg { width: 18px; height: 18px; }
+.prod-nombre { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+.prod-x {
+  flex: none; width: 52px; height: 60px; border: 0; background: none; color: var(--suave);
+  font-size: 24px; line-height: 1;
+}
+.carro .prod { box-shadow: none; background: var(--fondo); border: 1px solid var(--linea); }
+.carro .prod-check { background: var(--primario); border-color: var(--primario); color: #fff; }
+@media (prefers-color-scheme: dark) { .carro .prod-check { color: #06201d; } }
+.carro .prod-nombre { color: var(--suave); text-decoration: line-through; font-weight: 500; }
+.carro .prod-btn small { margin-left: auto; color: var(--suave); font-size: 13px; white-space: nowrap; padding-right: 8px; }
+
+.carro { margin-top: 18px; background: var(--tarjeta); border-radius: var(--radio); box-shadow: var(--sombra); }
+.carro summary { list-style: none; cursor: pointer; padding: 16px; font-weight: 700; font-size: 16px; display: flex; justify-content: space-between; }
+.carro summary::-webkit-details-marker { display: none; }
+.carro summary::after { content: "▾"; color: var(--suave); transition: transform .2s; }
+.carro[open] summary::after { transform: rotate(180deg); }
+.carro[open] { padding-bottom: 16px; }
+.carro > .lista-compra, .carro > .carro-ayuda, .carro > .btn { margin-left: 16px; margin-right: 16px; width: auto; }
+.carro-ayuda { margin-top: -6px; margin-bottom: 10px; }

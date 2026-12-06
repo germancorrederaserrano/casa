@@ -102,13 +102,24 @@
     </details>
   </section>
 
-  <!-- Vista: COMPRA (Fase 3) -->
+  <!-- Vista: COMPRA -->
   <section class="vista" data-vista="compra" hidden>
-    <div class="proximamente">
-      <svg><use href="#i-compra"/></svg>
-      <h2>Lista de la compra</h2>
-      <p>Próximamente: apuntad lo que falta durante la semana y tachadlo en el súper. Se sincronizará igual que las tareas.</p>
-    </div>
+    <form id="compra-form" class="compra-add" autocomplete="off">
+      <input id="compra-input" type="text" enterkeyhint="done" autocapitalize="sentences" maxlength="80"
+             placeholder="¿Qué falta? Ej: leche, pan…" aria-label="Producto que falta">
+      <button class="btn" type="submit" aria-label="Añadir"><svg><use href="#i-mas"/></svg></button>
+    </form>
+    <div id="habituales" class="habituales" aria-label="Habituales"></div>
+
+    <div id="compra-lista"></div>
+    <p id="compra-vacio" class="vacio" hidden></p>
+
+    <details id="carro" class="carro" hidden>
+      <summary id="carro-titulo">En el carro</summary>
+      <p class="sub carro-ayuda">Toca un producto para devolverlo a la lista.</p>
+      <ul id="carro-lista" class="lista-compra"></ul>
+      <button id="btn-vaciar" class="btn btn-peligro btn-ancho" type="button">Vaciar carro</button>
+    </details>
   </section>
 
   <!-- Vista: AJUSTES -->
@@ -160,7 +171,7 @@
 
   <nav class="nav" aria-label="Secciones">
     <button data-vista="tareas"  type="button"><svg><use href="#i-tareas"/></svg>Tareas</button>
-    <button data-vista="compra"  type="button"><svg><use href="#i-compra"/></svg>Compra</button>
+    <button data-vista="compra"  type="button"><span class="nav-ico"><svg><use href="#i-compra"/></svg><b id="compra-badge" hidden></b></span>Compra</button>
     <button data-vista="ajustes" type="button"><svg><use href="#i-ajustes"/></svg>Ajustes</button>
   </nav>
 </div>
@@ -268,6 +279,7 @@
 <script src="config.js"></script>
 <script src="zonas.js"></script>
 <script src="datos-iniciales.js"></script>
+<script src="secciones.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
