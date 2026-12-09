@@ -1,13 +1,14 @@
 /* Service worker: permite instalar la app y abrirla sin conexión.
    Si cambias algún archivo y no ves el cambio en el móvil, sube el número de CACHE. */
-const CACHE = 'casa-v4-1';
+const CACHE = 'casa-v4-2';
 const ARCHIVOS = [
   './', './index.html', './styles.css', './app.js', './config.js', './zonas.js', './datos-iniciales.js', './secciones.js', './platos.js',
   './manifest.json', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARCHIVOS)).then(() => self.skipWaiting()));
+  // cache: 'reload' → descarga los archivos de verdad, sin usar copias viejas del navegador
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARCHIVOS.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
@@ -26,7 +27,8 @@ self.addEventListener('fetch', e => {
   // Archivos de la app: primero red (para tener siempre la última versión), si no hay red, la copia guardada
   if (url.origin === location.origin) {
     e.respondWith(
-      fetch(req)
+      // 'no-cache': siempre pregunta a GitHub si el archivo ha cambiado (así las actualizaciones llegan al momento)
+      fetch(req.mode === 'navigate' ? new Request(req.url, { cache: 'no-cache' }) : new Request(req, { cache: 'no-cache' }))
         .then(res => { const copia = res.clone(); caches.open(CACHE).then(c => c.put(req, copia)); return res; })
         .catch(() => caches.match(req, { ignoreSearch: true }).then(r => r || caches.match('./index.html')))
     );

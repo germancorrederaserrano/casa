@@ -23,7 +23,7 @@
    (La v1 guardaba en tareas/: esos datos no se tocan.)
    ============================================================= */
 
-const VERSION = '4.0.1';
+const VERSION = '4.0.2';
 const SDK_FIREBASE = 'https://www.gstatic.com/firebasejs/10.12.2/';
 
 /* ---------- 1. Utilidades ---------- */
@@ -251,7 +251,17 @@ async function iniciar() {
 
 function registrarServiceWorker() {
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW', e));
+    // updateViaCache 'none': el móvil siempre pregunta a GitHub si hay versión nueva.
+    // Cuando la hay, la app se recarga sola una vez para usarla.
+    const habiaVersion = !!navigator.serviceWorker.controller;
+    let recargada = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!habiaVersion || recargada) return;
+      recargada = true;
+      location.reload();
+    });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+      .then(r => r.update()).catch(e => console.warn('SW', e));
   }
 }
 
