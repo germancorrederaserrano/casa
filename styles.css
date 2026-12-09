@@ -183,7 +183,7 @@ h1, h2, h3 { margin: 0; line-height: 1.2; }
 .fab svg { width: 28px; height: 28px; }
 .nav {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 7;
-  display: grid; grid-template-columns: repeat(3, 1fr);
+  display: grid; grid-template-columns: repeat(4, 1fr);
   height: calc(var(--nav-alto) + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom);
   background: var(--tarjeta); border-top: 1px solid var(--linea);
 }
@@ -436,3 +436,65 @@ h1, h2, h3 { margin: 0; line-height: 1.2; }
 .carro[open] { padding-bottom: 16px; }
 .carro > .lista-compra, .carro > .carro-ayuda, .carro > .btn { margin-left: 16px; margin-right: 16px; width: auto; }
 .carro-ayuda { margin-top: -6px; margin-bottom: 10px; }
+
+/* =================== V4 · COMIDAS =================== */
+.semana-nav { display: flex; align-items: center; gap: 8px; margin: 4px 0 12px; }
+.semana-titulo {
+  flex: 1; min-height: 52px; border: 0; border-radius: 14px; background: var(--tarjeta); box-shadow: var(--sombra);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+}
+.semana-titulo b { font-size: 17px; }
+.semana-titulo span { font-size: 12px; font-weight: 600; color: var(--suave); text-transform: uppercase; letter-spacing: .4px; }
+.semana-titulo.actual span { color: var(--primario); }
+.semana-nav .btn-icono { width: 52px; height: 52px; }
+
+.ing-compra { margin: 0 0 12px; }
+.sem-vacia { background: var(--aviso); color: var(--aviso-texto); border-radius: var(--radio); padding: 14px; margin-bottom: 12px; display: grid; gap: 10px; }
+.sem-vacia p { margin: 0; }
+.sem-vacia .sub { color: inherit; opacity: .85; }
+.sem-vacia .acc button { background: var(--tarjeta); border-color: transparent; color: var(--texto); }
+
+.sem-dias { display: grid; gap: 10px; }
+.dia-com { background: var(--tarjeta); border-radius: var(--radio); box-shadow: var(--sombra); overflow: hidden; scroll-margin-top: 90px; }
+.dia-com.hoy { box-shadow: 0 0 0 2px var(--primario); }
+.dia-com.pasado { opacity: .62; }
+.dia-com h3 {
+  margin: 0; padding: 10px 14px 4px; font-size: 13px; text-transform: uppercase; letter-spacing: .5px; color: var(--suave);
+  display: flex; align-items: center; gap: 8px;
+}
+.dia-com.hoy h3 { color: var(--primario); }
+.dia-com h3 .hoy-badge { background: var(--primario); color: #fff; font-size: 10px; padding: 2px 6px; border-radius: 99px; letter-spacing: .5px; }
+@media (prefers-color-scheme: dark) { .dia-com h3 .hoy-badge { color: #06201d; } }
+.hueco-com {
+  width: 100%; min-height: 52px; display: flex; align-items: center; gap: 10px; padding: 6px 14px;
+  border: 0; border-top: 1px solid var(--linea); background: none; text-align: left;
+}
+.dia-com h3 + .hueco-com { border-top: 0; }
+.hueco-com .momento { flex: none; width: 92px; font-size: 13px; font-weight: 600; color: var(--suave); }
+.hueco-com .plato { flex: 1; min-width: 0; font-size: 17px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hueco-com .plato.vacio-com { color: var(--primario); font-weight: 600; font-size: 15px; opacity: .8; }
+.hueco-com .plato.etiqueta { color: var(--suave); font-weight: 500; }
+.hueco-com .ing-n { flex: none; font-size: 12px; color: var(--suave); }
+.hueco-com:active { background: var(--fondo); }
+
+.sem-acciones { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+.sem-acciones .btn { flex: 1; min-width: 150px; }
+
+#dc-rapidos button { min-height: 42px; }
+.cat-lista button.n0 small { display: none; }
+.semanas-lista button { flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; padding: 10px 16px; min-height: 62px; }
+.semanas-lista button span { font-size: 13px; font-weight: 500; opacity: .75; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.semanas-lista button.destacada span { opacity: .9; }
+.semanas-lista { grid-template-columns: minmax(0, 1fr); }
+.semanas-lista button { width: 100%; min-width: 0; overflow: hidden; }
+.semanas-lista button strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Menú del día en Tareas */
+.menu-hoy {
+  width: 100%; display: flex; align-items: center; gap: 10px; min-height: 48px; margin: 4px 0 12px;
+  padding: 8px 12px 8px 14px; border: 0; border-radius: 14px; background: var(--primario-claro); text-align: left;
+}
+.menu-hoy .mh-dia { flex: none; font-size: 14px; font-weight: 700; color: var(--primario); }
+.menu-hoy .mh-txt { flex: 1; min-width: 0; font-size: 15px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-hoy .mh-vacio { color: var(--suave); }
+.menu-hoy svg { width: 18px; height: 18px; color: var(--primario); }

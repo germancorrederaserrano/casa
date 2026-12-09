@@ -26,6 +26,9 @@
   <symbol id="i-semana" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4.5v4h4"/></g></symbol>
   <symbol id="i-historial" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></g></symbol>
   <symbol id="i-info" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.8v.2"/></g></symbol>
+  <symbol id="i-comidas" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 3v7.5M4 3v5a2.5 2.5 0 0 0 5 0V3M6.5 10.5V21"/><path d="M18 21V3c-2.4 1.2-4 3.8-4 7.5V14h4"/></g></symbol>
+  <symbol id="i-izq" viewBox="0 0 24 24"><path d="M14.5 5.5L8 12l6.5 6.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-der" viewBox="0 0 24 24"><path d="M9.5 5.5L16 12l-6.5 6.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-persona" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/></g></symbol>
 </svg>
 
@@ -74,6 +77,7 @@
 
   <!-- Vista: TAREAS (por días) -->
   <section class="vista" data-vista="tareas">
+    <button id="menu-hoy" class="menu-hoy" type="button" hidden aria-label="Ver comidas"></button>
     <div id="dias-barra" class="dias-barra" role="tablist" aria-label="Días de la semana"></div>
     <div id="quien-barra" class="seg" role="tablist" aria-label="Filtrar por persona"></div>
 
@@ -100,6 +104,42 @@
       <summary><b>Balance semanal</b> <span id="balance-resumen"></span></summary>
       <div id="balance-cuerpo"></div>
     </details>
+  </section>
+
+  <!-- Vista: COMIDAS -->
+  <section class="vista" data-vista="comidas" hidden>
+    <div class="semana-nav">
+      <button class="btn-icono" id="sem-prev" type="button" aria-label="Semana anterior"><svg><use href="#i-izq"/></svg></button>
+      <button class="semana-titulo" id="sem-titulo" type="button" aria-label="Volver a esta semana">
+        <b id="sem-rango"></b><span id="sem-rel"></span>
+      </button>
+      <button class="btn-icono" id="sem-next" type="button" aria-label="Semana siguiente"><svg><use href="#i-der"/></svg></button>
+    </div>
+
+    <div class="barra">
+      <div class="progreso">
+        <span id="com-prog"></span>
+        <div class="progreso-bar"><i id="com-bar"></i></div>
+      </div>
+      <button class="btn-icono" id="btn-semanas" type="button" aria-label="Semanas anteriores"><svg><use href="#i-historial"/></svg></button>
+    </div>
+
+    <button id="btn-ing-compra" class="btn btn-sec btn-ancho ing-compra" type="button" hidden></button>
+
+    <div id="sem-vacia" class="sem-vacia" hidden>
+      <p><strong>Semana sin planificar</strong><br><span class="sub">Toca cualquier hueco para empezar, o copia una semana anterior.</span></p>
+      <div class="acc">
+        <button type="button" id="btn-copiar-pasada">Copiar la semana pasada</button>
+        <button type="button" id="btn-copiar-otra">Elegir otra semana…</button>
+      </div>
+    </div>
+
+    <div id="sem-dias" class="sem-dias"></div>
+
+    <div id="sem-acciones" class="sem-acciones">
+      <button id="btn-copiar-sem" class="btn btn-sec" type="button">Copiar de otra semana</button>
+      <button id="btn-vaciar-sem" class="btn btn-peligro" type="button">Vaciar semana</button>
+    </div>
   </section>
 
   <!-- Vista: COMPRA -->
@@ -156,6 +196,16 @@
     </div>
 
     <div class="tarjeta">
+      <h3>Recetario</h3>
+      <p class="sub">Los platos que planificáis se guardan aquí con sus ingredientes. Los más repetidos salen como habituales.</p>
+      <details class="plegable">
+        <summary id="aj-rec-titulo">Ver platos</summary>
+        <ul id="aj-recetario" class="lista-simple"></ul>
+      </details>
+      <button id="aj-cargar-platos" class="btn btn-sec" type="button" hidden>Cargar platos de ejemplo</button>
+    </div>
+
+    <div class="tarjeta">
       <h3>Invitar a la casa</h3>
       <p class="sub">Pásales el enlace y, aparte, el código de la casa.</p>
       <button id="aj-compartir" class="btn btn-sec" type="button">Compartir enlace</button>
@@ -171,6 +221,7 @@
 
   <nav class="nav" aria-label="Secciones">
     <button data-vista="tareas"  type="button"><svg><use href="#i-tareas"/></svg>Tareas</button>
+    <button data-vista="comidas" type="button"><svg><use href="#i-comidas"/></svg>Comidas</button>
     <button data-vista="compra"  type="button"><span class="nav-ico"><svg><use href="#i-compra"/></svg><b id="compra-badge" hidden></b></span>Compra</button>
     <button data-vista="ajustes" type="button"><svg><use href="#i-ajustes"/></svg>Ajustes</button>
   </nav>
@@ -232,6 +283,46 @@
   </form>
 </dialog>
 
+<dialog id="dlg-comida" class="hoja">
+  <form id="form-comida" class="hoja-in" novalidate>
+    <h2 id="dc-titulo">Comida</h2>
+    <label class="campo"><span>Plato</span>
+      <input name="plato" maxlength="60" autocomplete="off" autocapitalize="sentences" placeholder="¿Qué coméis?">
+    </label>
+    <div class="campo" id="dc-hab-bloque">
+      <span id="dc-hab-titulo">Habituales · un toque y listo</span>
+      <div id="dc-habituales" class="cat-lista"></div>
+    </div>
+    <div class="campo">
+      <span>Rápido</span>
+      <div class="rapidos" id="dc-rapidos">
+        <button type="button" data-tipo="sobras">🍲 Sobras</button>
+        <button type="button" data-tipo="fuera">🍽️ Comemos fuera</button>
+        <button type="button" data-tipo="libre">🙌 Libre</button>
+      </div>
+    </div>
+    <label class="campo"><span>Ingredientes para la compra (opcional, separados por comas)</span>
+      <textarea name="ing" rows="2" maxlength="300" placeholder="Ej: masa de pizza, tomate frito, mozzarella"></textarea>
+    </label>
+    <button type="button" id="dc-a-compra" class="btn btn-sec" hidden>🛒 Añadir estos ingredientes a la compra</button>
+    <div class="acciones">
+      <button type="button" id="dc-quitar" class="btn btn-peligro">Quitar</button>
+      <span class="hueco"></span>
+      <button type="button" class="btn btn-sec" data-cerrar>Cancelar</button>
+      <button type="submit" class="btn">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlg-semanas" class="hoja">
+  <div class="hoja-in">
+    <h2 id="ds-titulo">Semanas</h2>
+    <p class="sub" id="ds-sub"></p>
+    <div id="ds-lista" class="opciones semanas-lista"></div>
+    <button type="button" class="btn btn-sec btn-ancho" data-cerrar>Cerrar</button>
+  </div>
+</dialog>
+
 <dialog id="dlg-duplicar" class="hoja">
   <div class="hoja-in">
     <h2>Duplicar a otro día</h2>
@@ -280,6 +371,7 @@
 <script src="zonas.js"></script>
 <script src="datos-iniciales.js"></script>
 <script src="secciones.js"></script>
+<script src="platos.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -29,7 +29,7 @@ window.SECCIONES_COMPRA = [
     "salsa", "mayonesa", "ketchup", "mostaza", "especia", "pimienta", "oregano", "pimenton", "comino", "caldo",
     "pastilla de caldo", "frutos secos", "almendra", "nuez", "cacahuete", "patatas fritas", "snack", "palomitas",
     "magdalena", "bolleria", "bizcocho", "agua", "zumo", "zumo de", "refresco", "coca cola", "cerveza", "vino", "tonica",
-    "gaseosa", "leche de coco"
+    "gaseosa", "leche de coco", "tortillas de trigo", "pan de hamburguesa", "maiz"
   ]},
   { id: "limpieza", nombre: "Limpieza y Hogar", emoji: "🧹", palabras: [
     "lejia", "detergente", "suavizante", "lavavajillas", "friegasuelos", "limpiador", "limpia", "amoniaco",

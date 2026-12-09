@@ -1,12 +1,12 @@
 'use strict';
 /* =============================================================
-   CASA v3 · Tareas por días + lista de la compra, en tiempo real
+   CASA v4 · Tareas por días + comidas de la semana + lista de la compra, en tiempo real
    -------------------------------------------------------------
    1. Utilidades
    2. Almacenamiento: Firebase (real) o modo demo (este navegador)
    3. Estado y arranque
    4. Pantalla del código (PIN)
-   5. Vistas: Tareas (días) · Compra · Ajustes
+   5. Vistas: Tareas (días) · Comidas · Compra · Ajustes
    6. Diálogos: tarea, duplicar, eliminar, persona, historial
 
    Datos en Firebase (todo cuelga de casas/<clave>/):
@@ -18,10 +18,12 @@
      historial/<id>  quién hizo qué y cuándo
      compra/<id>     producto: nombre, por, en, carro (true = ya en el carro), carroPor, carroEn
      habituales/<k>  productos más añadidos: nombre, n (veces), ult
+     comidas/<lunes AAAA-MM-DD>/dN/<a|c>   almuerzo / cena: plato, tipo (plato|sobras|fuera|libre), ing, por, en
+     platos/<k>      recetario: nombre, ing (ingredientes separados por comas), n (veces planificado), ult
    (La v1 guardaba en tareas/: esos datos no se tocan.)
    ============================================================= */
 
-const VERSION = '3.0.0';
+const VERSION = '4.0.0';
 const SDK_FIREBASE = 'https://www.gstatic.com/firebasejs/10.12.2/';
 
 /* ---------- 1. Utilidades ---------- */
@@ -213,9 +215,12 @@ const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ
 
 const S = {
   db: null, store: null,
-  meta: {}, miembros: {}, plan: {}, catalogo: {}, compra: {}, habituales: {},
+  meta: {}, miembros: {}, plan: {}, catalogo: {}, compra: {}, habituales: {}, comidas: {}, platos: {},
   metaCargada: false, miembrosCargados: false, planCargado: false, catalogoCargado: false, sembrado: false,
   compraCargada: false, habitualesCargados: false, sembradoHab: false,
+  comidasCargadas: false, platosCargados: false, sembradoPlatos: false,
+  semana: '',               // semana que se ve en Comidas (fecha del lunes)
+  semanaHoy: '',
   quienAuto: false,          // ya se ha puesto el filtro en la persona de este móvil
   persona: LS.get('casa.persona') || '',
   quien: '',                 // filtro: '' = todas, o nombre de una persona
@@ -258,7 +263,7 @@ function entrar(clave) {
 
   S.subs.push(S.store.escuchar('meta', v => {
     S.meta = v || {}; S.metaCargada = true;
-    pintarCabecera(); pintarAjustes(); semillaCatalogo(); semillaHabituales();
+    pintarCabecera(); pintarAjustes(); semillaCatalogo(); semillaHabituales(); semillaPlatos();
   }));
   S.subs.push(S.store.escuchar('miembros', v => {
     S.miembros = v || {}; S.miembrosCargados = true;
@@ -272,12 +277,18 @@ function entrar(clave) {
     pintarAjustes(); semillaCatalogo();
     if ($('#dlg-tarea').open) pintarCatalogoForm();
   }));
-  S.subs.push(S.store.escuchar('compra', v => { S.compra = v || {}; S.compraCargada = true; pintarCompra(); }));
+  S.subs.push(S.store.escuchar('compra', v => { S.compra = v || {}; S.compraCargada = true; pintarCompra(); pintarComidas(); }));
+  S.subs.push(S.store.escuchar('comidas', v => { S.comidas = v || {}; S.comidasCargadas = true; pintarComidas(); pintarMenuDia(); }));
+  S.subs.push(S.store.escuchar('platos', v => {
+    S.platos = v || {}; S.platosCargados = true; semillaPlatos(); pintarAjustes();
+    if ($('#dlg-comida').open) pintarHabitualesComida();
+  }));
   S.subs.push(S.store.escuchar('habituales', v => {
     S.habituales = v || {}; S.habitualesCargados = true; semillaHabituales(); pintarCompra();
   }));
   S.store.conexion(c => { S.conectado = c; pintarCabecera(); });
 
+  S.semana = S.semanaHoy = semanaActual();
   irA(location.hash.slice(1));
 }
 
@@ -382,6 +393,7 @@ async function crearCasa(e) {
 /* ---------- 5. Vistas ---------- */
 const VISTAS = {
   tareas:  { titulo: 'Tareas',  pintar: () => pintarTareas() },
+  comidas: { titulo: 'Comidas', pintar: () => pintarComidas() },
   compra:  { titulo: 'Lista de la compra', pintar: () => pintarCompra() },
   ajustes: { titulo: 'Ajustes', pintar: () => pintarAjustes() },
 };
@@ -395,6 +407,7 @@ function irA(vista) {
   VISTAS[vista].pintar && VISTAS[vista].pintar();
   pintarTitulo();
   window.scrollTo(0, 0);
+  if (vista === 'comidas') requestAnimationFrame(irAHoyComidas);
 }
 
 function pintarTitulo() {
@@ -513,6 +526,7 @@ function pintarTareas() {
     : '¡Todo hecho! 🎉';
 
   pintarBalance(todas);
+  pintarMenuDia();
   pintarTitulo();
 }
 
@@ -607,6 +621,14 @@ function pintarAjustes() {
     `<li><span>${esc(c.titulo)} <small class="sub">${fm(c.min)} min</small></span>
      <button type="button" data-quitar-cat="${esc(c.id)}">Quitar</button></li>`).join('') || '<li class="sub">El catálogo está vacío.</li>';
   $('#aj-cargar').hidden = cat.length > 0;
+  const rec = listaPlatos().sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+  $('#aj-rec-titulo').textContent = `Ver platos (${rec.length})`;
+  $('#aj-recetario').innerHTML = rec.map(p => {
+    const ni = limpiarIng(p.ing).length;
+    return `<li><span>${esc(p.nombre)}${ni ? ` <small class="sub">${ni} ingrediente${ni === 1 ? '' : 's'}</small>` : ''}</span>
+     <button type="button" data-quitar-plato="${esc(p.k)}">Quitar</button></li>`;
+  }).join('') || '<li class="sub">El recetario está vacío.</li>';
+  $('#aj-cargar-platos').hidden = rec.length > 0;
   $('#aj-version').textContent = 'Versión ' + VERSION;
 }
 
@@ -665,16 +687,17 @@ function semillaHabituales() {
 }
 
 // Añade uno o varios productos ("leche, pan, huevos")
-function anadirCompra(texto) {
-  const nombres = String(texto || '').split(/[,;\n]+/).map(s => s.trim().replace(/\s+/g, ' ')).filter(Boolean);
-  if (!nombres.length) return;
+// opciones: silencioso (sin avisos), saltarCarro (no devolver a la lista lo que ya está en el carro)
+function anadirCompra(texto, op = {}) {
+  const nombres = (Array.isArray(texto) ? texto : String(texto || '').split(/[,;\n]+/)).map(s => String(s).trim().replace(/\s+/g, ' ')).filter(Boolean);
+  if (!nombres.length) return { nuevos: 0, ya: 0 };
   const todos = listaCompra(), c = {}, t0 = ahora();
   let nuevos = 0, ya = 0;
   nombres.forEach(n => {
     n = capitalizar(n.slice(0, 80));
     const k = claveProducto(n);
     const existe = todos.find(p => claveProducto(p.nombre) === k);
-    if (existe && !existe.carro) { ya++; return; }
+    if (existe && (!existe.carro || op.saltarCarro)) { ya++; return; }
     if (existe) {
       // Estaba en el carro: vuelve a la lista
       c[`compra/${existe.id}/carro`] = false; c[`compra/${existe.id}/carroPor`] = null; c[`compra/${existe.id}/carroEn`] = null;
@@ -686,9 +709,12 @@ function anadirCompra(texto) {
     c['habituales/' + k] = { nombre: h ? h.nombre : n, n: ((h && h.n) || 0) + 1, ult: t0 };
   });
   if (Object.keys(c).length) S.store.actualizar(c);
-  if (ya && !nuevos) toast(ya === 1 ? 'Ya está en la lista' : 'Ya están en la lista');
-  else if (nuevos > 1) toast(`${nuevos} productos añadidos`);
+  if (!op.silencioso) {
+    if (ya && !nuevos) toast(ya === 1 ? 'Ya está en la lista' : 'Ya están en la lista');
+    else if (nuevos > 1) toast(`${nuevos} productos añadidos`);
+  }
   vibrar();
+  return { nuevos, ya };
 }
 
 function alCarro(id, si) {
@@ -761,6 +787,269 @@ function pintarCompra() {
   $('#carro-titulo').textContent = `🛒 En el carro (${carro.length})`;
   $('#carro-lista').innerHTML = carro.map(p => htmlProducto(p, true)).join('');
   if (S.vista === 'compra') pintarTitulo();
+}
+
+/* ----- Planificador de comidas ----- */
+const MOMENTOS = [
+  { k: 'a', nombre: 'Almuerzo', emoji: '☀️' },
+  { k: 'c', nombre: 'Cena',     emoji: '🌙' },
+];
+const MOMENTO = Object.fromEntries(MOMENTOS.map(m => [m.k, m]));
+const ETIQUETAS = {
+  sobras: { txt: 'Sobras',        emoji: '🍲' },
+  fuera:  { txt: 'Comemos fuera', emoji: '🍽️' },
+  libre:  { txt: 'Libre',         emoji: '🙌' },
+};
+const HUECOS_SEMANA = 7 * MOMENTOS.length;
+
+// Semanas: se identifican por la fecha de su lunes (AAAA-MM-DD). Se usa el mediodía para evitar líos con el cambio de hora.
+const pad2 = n => String(n).padStart(2, '0');
+const claveFecha = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+const fechaDeClave = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d, 12); };
+const sumarDias = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+function lunesDe(d = new Date()) { const x = new Date(d); x.setHours(12, 0, 0, 0); return sumarDias(x, -((x.getDay() + 6) % 7)); }
+const semanaActual = () => claveFecha(lunesDe());
+const moverSemana = (k, n) => claveFecha(sumarDias(fechaDeClave(k), 7 * n));
+const semanasEntre = (a, b) => Math.round((fechaDeClave(b) - fechaDeClave(a)) / (7 * 864e5));
+const fmtDM = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short' });
+const fmtMes = new Intl.DateTimeFormat('es-ES', { month: 'short' });
+const sinPunto = s => s.replace('.', '');
+function rangoSemana(k) {
+  const a = fechaDeClave(k), b = sumarDias(a, 6);
+  return a.getMonth() === b.getMonth()
+    ? `${a.getDate()}–${b.getDate()} ${sinPunto(fmtMes.format(b))}`
+    : `${sinPunto(fmtDM.format(a))} – ${sinPunto(fmtDM.format(b))}`;
+}
+function relSemana(k) {
+  const n = semanasEntre(semanaActual(), k);
+  return n === 0 ? 'Esta semana' : n === 1 ? 'Semana que viene' : n === -1 ? 'Semana pasada'
+    : n < 0 ? `Hace ${-n} semanas` : `Dentro de ${n} semanas`;
+}
+
+const hueco = (sem, d, m) => (((S.comidas[sem] || {})['d' + d] || {})[m]) || null;
+const rutaHueco = (sem, d, m) => `comidas/${sem}/d${d}/${m}`;
+function contarSemana(sem) {
+  let n = 0;
+  for (let d = 0; d < 7; d++) for (const m of MOMENTOS) if (hueco(sem, d, m.k)) n++;
+  return n;
+}
+const limpiarIng = s => String(s || '').split(/[,;\n]+/).map(x => x.trim().replace(/\s+/g, ' ')).filter(Boolean);
+const textoHueco = h => h.tipo && ETIQUETAS[h.tipo] ? `${ETIQUETAS[h.tipo].emoji} ${ETIQUETAS[h.tipo].txt}` : h.plato;
+const listaPlatos = () => Object.entries(S.platos).map(([k, p]) => ({ k, ...p })).filter(p => p.nombre);
+
+function semillaPlatos() {
+  if (!S.metaCargada || !S.platosCargados || S.sembradoPlatos) return;
+  S.sembradoPlatos = true;
+  if (S.meta.platosInicial || Object.keys(S.platos).length) return;
+  S.store.actualizar({ ...platosIniciales(), 'meta/platosInicial': true });
+}
+function platosIniciales() {
+  const c = {};
+  (window.PLATOS_INICIALES || []).forEach((p, i) => {
+    c['platos/' + claveProducto(p.nombre)] = { nombre: p.nombre, ing: limpiarIng(p.ing).join(', '), n: 0, ult: i };
+  });
+  return c;
+}
+
+// Ingredientes de la semana que aún hacen falta: de hoy en adelante (o toda la semana si es futura),
+// sin repetir y sin los que ya están pendientes en la lista de la compra
+function ingredientesSemana(sem) {
+  const cur = semanaActual();
+  if (sem < cur) return [];
+  const desde = sem === cur ? hoyIdx() : 0;
+  const vistos = new Map();
+  for (let d = desde; d < 7; d++) for (const m of MOMENTOS) {
+    const h = hueco(sem, d, m.k);
+    if (h) limpiarIng(h.ing).forEach(i => { const k = claveProducto(i); if (!vistos.has(k)) vistos.set(k, i); });
+  }
+  const pend = new Set(listaCompra().filter(p => !p.carro).map(p => claveProducto(p.nombre)));
+  return [...vistos].filter(([k]) => !pend.has(k)).map(([, n]) => n);
+}
+
+function pintarComidas() {
+  if (!S.store) return;
+  const cur = semanaActual();
+  if (!S.semana) S.semana = cur;
+  const sem = S.semana, lunes = fechaDeClave(sem), esActual = sem === cur;
+
+  $('#sem-rango').textContent = rangoSemana(sem);
+  $('#sem-rel').textContent = relSemana(sem);
+  $('#sem-titulo').classList.toggle('actual', esActual);
+
+  const n = contarSemana(sem);
+  $('#com-prog').textContent = `${n} de ${HUECOS_SEMANA} comidas planificadas`;
+  $('#com-bar').style.width = (n / HUECOS_SEMANA * 100) + '%';
+
+  const ing = ingredientesSemana(sem);
+  const bIng = $('#btn-ing-compra');
+  bIng.hidden = !ing.length;
+  bIng.textContent = `🛒 Añadir ${ing.length} ingrediente${ing.length === 1 ? '' : 's'} a la compra`;
+
+  const pasada = moverSemana(sem, -1);
+  $('#sem-vacia').hidden = n > 0 || !S.comidasCargadas;
+  $('#btn-copiar-pasada').hidden = !contarSemana(pasada);
+  $('#btn-copiar-otra').hidden = !Object.keys(S.comidas).some(k => k !== sem && contarSemana(k));
+  $('#sem-acciones').hidden = n === 0;
+
+  const hoy = hoyIdx();
+  $('#sem-dias').innerHTML = DIAS.map((nom, d) => {
+    const fecha = sumarDias(lunes, d);
+    const esHoy = esActual && d === hoy, pasado = esActual && d < hoy;
+    const filas = MOMENTOS.map(m => {
+      const h = hueco(sem, d, m.k);
+      const txt = h ? esc(textoHueco(h)) : '+ Añadir';
+      const cls = !h ? ' vacio-com' : (h.tipo && ETIQUETAS[h.tipo] ? ' etiqueta' : '');
+      return `<button class="hueco-com" type="button" data-d="${d}" data-m="${m.k}" aria-label="${m.nombre} del ${nom.toLowerCase()}: ${h ? esc(textoHueco(h)) : 'sin planificar'}">
+        <span class="momento">${m.emoji} ${m.nombre}</span><span class="plato${cls}">${txt}</span></button>`;
+    }).join('');
+    return `<div class="dia-com${esHoy ? ' hoy' : ''}${pasado ? ' pasado' : ''}" data-dia-com="${d}">
+      <h3>${nom.slice(0, 3)} ${fecha.getDate()}${esHoy ? ' <span class="hoy-badge">HOY</span>' : ''}</h3>${filas}</div>`;
+  }).join('');
+}
+
+// Al abrir Comidas en la semana actual, salta al día de hoy (o al que se pidió desde Tareas)
+function irAHoyComidas() {
+  const d = S.irDiaCom != null ? S.irDiaCom : hoyIdx();
+  S.irDiaCom = null;
+  if (S.semana !== semanaActual()) return;
+  const el = $(`.dia-com[data-dia-com="${d}"]`);
+  if (el && d > 0) el.scrollIntoView({ block: 'start' });
+}
+
+// Línea "Hoy: ☀️ Lentejas · 🌙 Pizza" en la pestaña Tareas (sigue al día que se esté viendo)
+function pintarMenuDia() {
+  const el = $('#menu-hoy');
+  if (!S.store || !S.comidasCargadas) { el.hidden = true; return; }
+  const sem = semanaActual(), d = S.dia;
+  const partes = MOMENTOS.map(m => { const h = hueco(sem, d, m.k); return h ? `${m.emoji} ${esc(textoHueco(h))}` : ''; }).filter(Boolean);
+  el.hidden = false;
+  el.innerHTML = `<span class="mh-dia">${d === hoyIdx() ? 'Hoy' : DIAS[d]}</span>
+    <span class="mh-txt${partes.length ? '' : ' mh-vacio'}">${partes.length ? partes.join(' · ') : 'Sin comidas planificadas'}</span>
+    <svg><use href="#i-der"/></svg>`;
+}
+
+/* Hoja para editar una comida */
+let huecoEditando = null, ingAuto = false;
+
+function abrirComida(sem, d, m) {
+  huecoEditando = { sem, d, m };
+  const h = hueco(sem, d, m);
+  const f = $('#form-comida');
+  f.reset();
+  const fecha = sumarDias(fechaDeClave(sem), d);
+  $('#dc-titulo').textContent = `${MOMENTO[m].emoji} ${MOMENTO[m].nombre} · ${DIAS[d].toLowerCase()} ${fecha.getDate()}`;
+  f.plato.value = h && !(h.tipo && ETIQUETAS[h.tipo]) ? h.plato : '';
+  f.ing.value = h ? (h.ing || '') : '';
+  ingAuto = false;
+  $$('#dc-rapidos button').forEach(b => b.classList.toggle('on', !!h && h.tipo === b.dataset.tipo));
+  $('#dc-quitar').hidden = !h;
+  pintarHabitualesComida();
+  actualizarBotonIngComida();
+  abrir('#dlg-comida');
+}
+
+function pintarHabitualesComida() {
+  const q = norm($('#form-comida').plato.value.trim());
+  let lista = listaPlatos();
+  if (q) lista = lista.filter(p => norm(p.nombre).includes(q));
+  lista.sort((a, b) => (b.n || 0) - (a.n || 0) || (b.ult || 0) - (a.ult || 0) || a.nombre.localeCompare(b.nombre, 'es'));
+  lista = lista.slice(0, 20);
+  $('#dc-hab-bloque').hidden = !listaPlatos().length;
+  $('#dc-hab-titulo').textContent = q ? 'Del recetario · un toque y listo' : 'Habituales · un toque y listo';
+  $('#dc-habituales').innerHTML = lista.map(p =>
+    `<button type="button" data-plato="${esc(p.k)}">${esc(p.nombre)}</button>`).join('')
+    || '<span class="sub">Plato nuevo: se guardará en el recetario.</span>';
+}
+
+function actualizarBotonIngComida() {
+  $('#dc-a-compra').hidden = !limpiarIng($('#form-comida').ing.value).length;
+}
+
+function guardarComida(datos) {
+  const { sem, d, m } = huecoEditando;
+  const tipo = datos.tipo || 'plato';
+  const ing = tipo === 'plato' ? limpiarIng(datos.ing).join(', ') : '';
+  const c = { [rutaHueco(sem, d, m)]: { plato: datos.plato, tipo, ing, por: S.persona || '', en: ahora() } };
+  if (tipo === 'plato') {
+    const k = claveProducto(datos.plato), r = S.platos[k], prev = hueco(sem, d, m);
+    const nuevo = !prev || claveProducto(prev.plato) !== k;
+    c['platos/' + k] = { nombre: r ? r.nombre : datos.plato, ing, n: ((r && r.n) || 0) + (nuevo ? 1 : 0), ult: ahora() };
+  }
+  S.store.actualizar(c);
+  $('#dlg-comida').close();
+  vibrar();
+}
+
+function enviarComida(e) {
+  e.preventDefault();
+  const f = e.target;
+  const plato = capitalizar(f.plato.value.trim().replace(/\s+/g, ' '));
+  if (!plato) {
+    if (!f.ing.value.trim() && huecoEditando && hueco(huecoEditando.sem, huecoEditando.d, huecoEditando.m)) return quitarComida();
+    f.plato.focus(); toast('Escribe el plato o elige uno'); return;
+  }
+  guardarComida({ plato, ing: f.ing.value });
+}
+
+function quitarComida() {
+  const { sem, d, m } = huecoEditando;
+  S.store.actualizar({ [rutaHueco(sem, d, m)]: null });
+  $('#dlg-comida').close();
+}
+
+function copiarSemana(origen, destino) {
+  const c = {};
+  let n = 0;
+  for (let d = 0; d < 7; d++) for (const m of MOMENTOS) {
+    const h = hueco(origen, d, m.k);
+    if (h && !hueco(destino, d, m.k)) {
+      c[rutaHueco(destino, d, m.k)] = { plato: h.plato, tipo: h.tipo || 'plato', ing: h.ing || '', por: S.persona || '', en: ahora() };
+      n++;
+    }
+  }
+  if (n) S.store.actualizar(c);
+  toast(n ? `${n} comida${n === 1 ? '' : 's'} copiada${n === 1 ? '' : 's'}` : 'No quedaban huecos libres');
+}
+
+function vaciarSemana() {
+  const n = contarSemana(S.semana);
+  if (!n || !confirm(`¿Vaciar la semana del ${rangoSemana(S.semana)}?\n\nSe quitan sus ${n} comidas. El recetario no se toca.`)) return;
+  S.store.actualizar({ ['comidas/' + S.semana]: null });
+  toast('Semana vaciada');
+}
+
+function anadirIngredientesSemana() {
+  const ing = ingredientesSemana(S.semana);
+  if (!ing.length) return;
+  if (!confirm(`¿Añadir ${ing.length} ingrediente${ing.length === 1 ? '' : 's'} a la compra?\n\n${ing.join(', ')}`)) return;
+  const r = anadirCompra(ing, { silencioso: true, saltarCarro: true });
+  toast(`${r.nuevos} añadido${r.nuevos === 1 ? '' : 's'} a la compra`);
+}
+
+/* Lista de semanas: para ir a una o para copiarla */
+let modoSemanas = 'ir';
+
+function abrirSemanas(modo) {
+  modoSemanas = modo;
+  const cur = semanaActual();
+  const claves = new Set(Object.keys(S.comidas).filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k) && contarSemana(k)));
+  if (modo === 'ir') { claves.add(cur); claves.add(S.semana); } else claves.delete(S.semana);
+  const lista = [...claves].sort().reverse();
+  $('#ds-titulo').textContent = modo === 'ir' ? 'Semanas' : 'Copiar de otra semana';
+  $('#ds-sub').textContent = modo === 'ir' ? 'Toca una semana para verla o editarla.'
+    : `Se copian sus comidas en los huecos libres de la semana del ${rangoSemana(S.semana)}.`;
+  $('#ds-lista').innerHTML = lista.map(k => {
+    const n = contarSemana(k);
+    const platos = [];
+    for (let d = 0; d < 7 && platos.length < 4; d++) for (const m of MOMENTOS) {
+      const h = hueco(k, d, m.k);
+      if (h && !(h.tipo && ETIQUETAS[h.tipo]) && !platos.includes(h.plato)) platos.push(h.plato);
+    }
+    return `<button type="button" data-sem="${k}" class="${modo === 'ir' && k === S.semana ? 'destacada' : ''}">
+      <strong>${rangoSemana(k)} · ${relSemana(k)}</strong>
+      <span>${n}/${HUECOS_SEMANA}${platos.length ? ' · ' + esc(platos.join(', ')) : ''}</span></button>`;
+  }).join('') || '<p class="sub">Todavía no hay otras semanas planificadas.</p>';
+  abrir('#dlg-semanas');
 }
 
 /* ---------- 6. Diálogos ---------- */
@@ -1066,6 +1355,58 @@ function prepararEventos() {
   $('#carro-lista').addEventListener('click', clicCompra(true));
   $('#btn-vaciar').addEventListener('click', vaciarCarro);
 
+  // Comidas
+  $('#menu-hoy').addEventListener('click', () => {
+    S.semana = semanaActual(); S.irDiaCom = S.dia; location.hash = 'comidas';
+  });
+  $('#sem-prev').addEventListener('click', () => { S.semana = moverSemana(S.semana, -1); pintarComidas(); });
+  $('#sem-next').addEventListener('click', () => { S.semana = moverSemana(S.semana, 1); pintarComidas(); });
+  $('#sem-titulo').addEventListener('click', () => {
+    S.semana = semanaActual(); pintarComidas(); requestAnimationFrame(irAHoyComidas);
+  });
+  $('#sem-dias').addEventListener('click', e => {
+    const b = e.target.closest('.hueco-com');
+    if (b) abrirComida(S.semana, +b.dataset.d, b.dataset.m);
+  });
+  $('#btn-semanas').addEventListener('click', () => abrirSemanas('ir'));
+  $('#btn-copiar-sem').addEventListener('click', () => abrirSemanas('copiar'));
+  $('#btn-copiar-otra').addEventListener('click', () => abrirSemanas('copiar'));
+  $('#btn-copiar-pasada').addEventListener('click', () => copiarSemana(moverSemana(S.semana, -1), S.semana));
+  $('#btn-vaciar-sem').addEventListener('click', vaciarSemana);
+  $('#btn-ing-compra').addEventListener('click', anadirIngredientesSemana);
+  $('#ds-lista').addEventListener('click', e => {
+    const b = e.target.closest('[data-sem]');
+    if (!b) return;
+    $('#dlg-semanas').close();
+    if (modoSemanas === 'ir') { S.semana = b.dataset.sem; pintarComidas(); window.scrollTo(0, 0); }
+    else copiarSemana(b.dataset.sem, S.semana);
+  });
+  const fc = $('#form-comida');
+  fc.addEventListener('submit', enviarComida);
+  fc.plato.addEventListener('input', () => {
+    pintarHabitualesComida();
+    // Si el plato ya está en el recetario, se rellenan sus ingredientes
+    const r = S.platos[claveProducto(fc.plato.value.trim())];
+    if (r && r.ing && (!fc.ing.value.trim() || ingAuto)) { fc.ing.value = r.ing; ingAuto = true; }
+    else if (!r && ingAuto) { fc.ing.value = ''; ingAuto = false; }
+    actualizarBotonIngComida();
+  });
+  fc.ing.addEventListener('input', () => { ingAuto = false; actualizarBotonIngComida(); });
+  $('#dc-habituales').addEventListener('click', e => {
+    const b = e.target.closest('[data-plato]');
+    const p = b && S.platos[b.dataset.plato];
+    if (p) { guardarComida({ plato: p.nombre, ing: p.ing || '' }); toast(p.nombre); }
+  });
+  $('#dc-rapidos').addEventListener('click', e => {
+    const b = e.target.closest('[data-tipo]');
+    if (b) guardarComida({ plato: ETIQUETAS[b.dataset.tipo].txt, tipo: b.dataset.tipo });
+  });
+  $('#dc-quitar').addEventListener('click', quitarComida);
+  $('#dc-a-compra').addEventListener('click', () => {
+    const r = anadirCompra(limpiarIng(fc.ing.value), { silencioso: true, saltarCarro: true });
+    toast(r.nuevos ? `${r.nuevos} añadido${r.nuevos === 1 ? '' : 's'} a la compra` : 'Ya estaban en la lista');
+  });
+
   // Formulario de tarea
   const ft = $('#form-tarea');
   ft.addEventListener('submit', guardarTarea);
@@ -1131,6 +1472,14 @@ function prepararEventos() {
     if (b) S.store.actualizar({ ['catalogo/' + b.dataset.quitarCat]: null });
   });
   $('#aj-semana').addEventListener('click', nuevaSemana);
+  $('#aj-recetario').addEventListener('click', e => {
+    const b = e.target.closest('[data-quitar-plato]');
+    if (b) S.store.actualizar({ ['platos/' + b.dataset.quitarPlato]: null });
+  });
+  $('#aj-cargar-platos').addEventListener('click', () => {
+    S.store.actualizar({ ...platosIniciales(), 'meta/platosInicial': true });
+    toast('Platos cargados');
+  });
   $('#aj-compartir').addEventListener('click', compartir);
   $('#aj-cargar').addEventListener('click', () => {
     S.store.actualizar({ ...catalogoInicial(S.store), 'meta/catalogoInicial': true });
@@ -1145,7 +1494,10 @@ function prepararEventos() {
     if (document.hidden || !S.store) return;
     const h = hoyIdx();
     if (h !== S.hoy) { S.hoy = h; S.dia = h; S.abierta = null; }
-    pintarTareas();
+    const sa = semanaActual();
+    if (S.semanaHoy && S.semanaHoy !== sa && S.semana === S.semanaHoy) S.semana = sa;
+    S.semanaHoy = sa;
+    pintarTareas(); pintarComidas();
   });
 }
 
