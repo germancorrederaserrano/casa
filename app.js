@@ -23,7 +23,7 @@
    (La v1 guardaba en tareas/: esos datos no se tocan.)
    ============================================================= */
 
-const VERSION = '4.0.2';
+const VERSION = '4.0.3';
 const SDK_FIREBASE = 'https://www.gstatic.com/firebasejs/10.12.2/';
 
 /* ---------- 1. Utilidades ---------- */
@@ -639,6 +639,7 @@ function pintarAjustes() {
      <button type="button" data-quitar-plato="${esc(p.k)}">Quitar</button></li>`;
   }).join('') || '<li class="sub">El recetario está vacío.</li>';
   $('#aj-cargar-platos').hidden = rec.length > 0;
+  $('#aj-margen').checked = document.documentElement.classList.contains('margen-barras');
   $('#aj-version').textContent = 'Versión ' + VERSION;
 }
 
@@ -1491,6 +1492,10 @@ function prepararEventos() {
     toast('Platos cargados');
   });
   $('#aj-compartir').addEventListener('click', compartir);
+  $('#aj-margen').addEventListener('change', e => {
+    LS.set('casa.margen', e.target.checked ? '1' : '0');
+    document.documentElement.classList.toggle('margen-barras', e.target.checked);
+  });
   $('#aj-cargar').addEventListener('click', () => {
     S.store.actualizar({ ...catalogoInicial(S.store), 'meta/catalogoInicial': true });
     toast('Catálogo cargado');

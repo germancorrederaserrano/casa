@@ -1,4 +1,9 @@
 /* ===== Base ===== */
+/* Huecos de las barras del sistema (muesca, botones de Android).
+   Normalmente los da el móvil; si no los da, la clase .margen-barras pone unos fijos. */
+:root { --sat: env(safe-area-inset-top, 0px); --sab: env(safe-area-inset-bottom, 0px); }
+html.margen-barras { --sat: max(env(safe-area-inset-top, 0px), 28px); --sab: max(env(safe-area-inset-bottom, 0px), 48px); }
+html.margen-barras .pin { padding-top: calc(24px + var(--sat)); padding-bottom: calc(24px + var(--sab)); }
 :root {
   --fondo: #f5f4f0;
   --tarjeta: #ffffff;
@@ -91,7 +96,7 @@ h1, h2, h3 { margin: 0; line-height: 1.2; }
 .cabecera {
   position: sticky; top: 0; z-index: 5;
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: calc(12px + env(safe-area-inset-top)) 16px 10px;
+  padding: calc(12px + var(--sat)) 16px 10px;
   background: color-mix(in srgb, var(--fondo) 92%, transparent);
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
 }
@@ -110,7 +115,7 @@ h1, h2, h3 { margin: 0; line-height: 1.2; }
 .chip-persona span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ===== Vistas ===== */
-.vista { padding: 4px 16px calc(var(--nav-alto) + 96px + env(safe-area-inset-bottom)); max-width: 640px; margin: 0 auto; }
+.vista { padding: 4px 16px calc(var(--nav-alto) + 96px + var(--sab)); max-width: 640px; margin: 0 auto; }
 
 /* Filtros por zona */
 .filtros { display: flex; gap: 8px; overflow-x: auto; padding: 4px 16px 10px; margin: 0 -16px; scrollbar-width: none; }
@@ -174,7 +179,7 @@ h1, h2, h3 { margin: 0; line-height: 1.2; }
 
 /* FAB y navegación inferior */
 .fab {
-  position: fixed; right: max(16px, calc(50% - 304px)); bottom: calc(var(--nav-alto) + 16px + env(safe-area-inset-bottom));
+  position: fixed; right: max(16px, calc(50% - 304px)); bottom: calc(var(--nav-alto) + 16px + var(--sab));
   width: 62px; height: 62px; border-radius: 20px; border: 0; z-index: 6;
   background: var(--primario); color: #fff; display: grid; place-items: center;
   box-shadow: 0 6px 20px rgba(15,118,110,.35);
@@ -184,7 +189,7 @@ h1, h2, h3 { margin: 0; line-height: 1.2; }
 .nav {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 7;
   display: grid; grid-template-columns: repeat(4, 1fr);
-  height: calc(var(--nav-alto) + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom);
+  height: calc(var(--nav-alto) + var(--sab)); padding-bottom: var(--sab);
   background: var(--tarjeta); border-top: 1px solid var(--linea);
 }
 .nav button {
@@ -239,7 +244,7 @@ h1, h2, h3 { margin: 0; line-height: 1.2; }
 .hoja::backdrop { background: rgba(0,0,0,.4); }
 .hoja[open] { animation: subir .2s ease-out; }
 @keyframes subir { from { transform: translateY(30px); opacity: .5; } }
-.hoja-in { padding: 22px 18px calc(18px + env(safe-area-inset-bottom)); display: grid; gap: 14px; }
+.hoja-in { padding: 22px 18px calc(18px + var(--sab)); display: grid; gap: 14px; }
 .hoja h2 { font-size: 21px; }
 .acciones { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .acciones .hueco { flex: 1; }
@@ -271,7 +276,7 @@ h1, h2, h3 { margin: 0; line-height: 1.2; }
 
 /* Toast */
 .toast {
-  position: fixed; left: 50%; bottom: calc(var(--nav-alto) + 92px + env(safe-area-inset-bottom)); z-index: 20;
+  position: fixed; left: 50%; bottom: calc(var(--nav-alto) + 92px + var(--sab)); z-index: 20;
   transform: translate(-50%, 20px); opacity: 0; pointer-events: none;
   background: var(--texto); color: var(--fondo); padding: 10px 16px; border-radius: 12px; font-size: 15px;
   max-width: calc(100% - 32px); transition: opacity .2s, transform .2s;
@@ -383,7 +388,7 @@ h1, h2, h3 { margin: 0; line-height: 1.2; }
   display: grid; place-items: center; line-height: 1;
 }
 
-.compra-add { display: flex; gap: 8px; margin: 4px 0 10px; position: sticky; top: calc(74px + env(safe-area-inset-top)); z-index: 4; }
+.compra-add { display: flex; gap: 8px; margin: 4px 0 10px; position: sticky; top: calc(74px + var(--sat)); z-index: 4; }
 .compra-add input {
   flex: 1; min-width: 0; min-height: 54px; padding: 0 16px; border-radius: 14px;
   border: 1.5px solid var(--linea); background: var(--tarjeta); box-shadow: var(--sombra);

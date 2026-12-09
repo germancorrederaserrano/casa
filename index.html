@@ -9,6 +9,20 @@
     (function () {
       var ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
       if (ios) document.querySelector('meta[name=viewport]').setAttribute('content', 'width=device-width, initial-scale=1, viewport-fit=cover');
+
+      // Algunos Android dibujan la app por debajo de la barra de estado y de los botones sin avisar.
+      // Si la app ocupa la pantalla entera (no queda hueco para las barras), dejamos un margen.
+      // En Ajustes se puede forzar: casa.margen = '1' (sí) / '0' (no); sin valor = automático.
+      window.comprobarMargen = function () {
+        var m = null;
+        try { m = localStorage.getItem('casa.margen'); } catch (e) {}
+        var app = window.matchMedia && (matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches);
+        var auto = /Android/i.test(navigator.userAgent) && app && window.innerHeight > 0 && (screen.height - window.innerHeight) < 30;
+        if (m === '1' || (m === null && auto)) document.documentElement.classList.add('margen-barras');
+        else if (m === '0') document.documentElement.classList.remove('margen-barras');
+      };
+      window.comprobarMargen();
+      window.addEventListener('load', window.comprobarMargen);
     })();
   </script>
   <title>Casa</title>
@@ -21,7 +35,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Casa">
-  <link rel="stylesheet" href="styles.css?v=4.0.2">
+  <link rel="stylesheet" href="styles.css?v=4.0.3">
 </head>
 <body>
 
@@ -214,6 +228,12 @@
     </div>
 
     <div class="tarjeta">
+      <h3>Pantalla</h3>
+      <label class="check"><input type="checkbox" id="aj-margen"> Dejar hueco para los botones del móvil</label>
+      <p class="sub">Actívalo si la barra de abajo o el título quedan tapados por los botones o la barra del móvil. Se guarda solo en este móvil.</p>
+    </div>
+
+    <div class="tarjeta">
       <h3>Invitar a la casa</h3>
       <p class="sub">Pásales el enlace y, aparte, el código de la casa.</p>
       <button id="aj-compartir" class="btn btn-sec" type="button">Compartir enlace</button>
@@ -375,11 +395,11 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-<script src="config.js?v=4.0.2"></script>
-<script src="zonas.js?v=4.0.2"></script>
-<script src="datos-iniciales.js?v=4.0.2"></script>
-<script src="secciones.js?v=4.0.2"></script>
-<script src="platos.js?v=4.0.2"></script>
-<script src="app.js?v=4.0.2"></script>
+<script src="config.js?v=4.0.3"></script>
+<script src="zonas.js?v=4.0.3"></script>
+<script src="datos-iniciales.js?v=4.0.3"></script>
+<script src="secciones.js?v=4.0.3"></script>
+<script src="platos.js?v=4.0.3"></script>
+<script src="app.js?v=4.0.3"></script>
 </body>
 </html>
